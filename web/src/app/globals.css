@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  /* Light Mode: Solar Yellow + Jet Black */
+  --bg-page: #f6f4c8;
+  --bg-surface: #fffef0;
+  --bg-elevated: #edea9e;
+  --bg-accent: #e5ff00;
+  --bg-accent-hover: #d4ec00;
+  --text-primary: #09090b;
+  --text-secondary: #323228;
+  --text-muted: #585848;
+  --text-on-accent: #09090b;
+  --border-subtle: #18181b;
+  --border-muted: rgba(9, 9, 11, 0.18);
+  --danger-bg: #ffe4e6;
+  --danger-text: #be123c;
+  --danger-border: #e11d48;
+  --success-bg: #dcfce7;
+  --success-text: #166534;
+  --success-border: #16a34a;
+  --warn-bg: #fef3c7;
+  --warn-text: #92400e;
+  --warn-border: #d97706;
+}
+
+.dark {
+  /* Dark Mode: Matte Pitch Black + Electric Neon Yellow */
+  --bg-page: #070709;
+  --bg-surface: #111115;
+  --bg-elevated: #1a1a21;
+  --bg-accent: #e5ff00;
+  --bg-accent-hover: #f0ff52;
+  --text-primary: #fafafa;
+  --text-secondary: #d4d4d8;
+  --text-muted: #8b8b96;
+  --text-on-accent: #070709;
+  --border-subtle: #272730;
+  --border-muted: rgba(229, 255, 0, 0.16);
+  --danger-bg: rgba(244, 63, 94, 0.14);
+  --danger-text: #fda4af;
+  --danger-border: rgba(244, 63, 94, 0.55);
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --success-text: #6ee7b7;
+  --success-border: rgba(16, 185, 129, 0.45);
+  --warn-bg: rgba(245, 158, 11, 0.15);
+  --warn-text: #fcd34d;
+  --warn-border: rgba(245, 158, 11, 0.45);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+  margin: 0;
+}
+
+.aegis-card {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.aegis-btn-primary {
+  background-color: var(--bg-accent);
+  color: var(--text-on-accent);
+  font-weight: 700;
+  border: 1.5px solid #09090b;
+  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.aegis-btn-primary:hover:not(:disabled) {
+  background-color: var(--bg-accent-hover);
+  box-shadow: 0 0 24px rgba(229, 255, 0, 0.28);
+  transform: translateY(-1px);
+}
+
+.aegis-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aegis-input {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.aegis-input:focus {
+  border-color: var(--bg-accent);
+}

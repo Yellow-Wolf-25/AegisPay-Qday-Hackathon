@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 310" fill="none">
+  <rect width="920" height="310" rx="20" fill="#0d0d12" stroke="#272730" stroke-width="2"/>
+  <text x="28" y="34" fill="#e5ff00" font-family="Inter,sans-serif" font-size="13" font-weight="800" letter-spacing="1">TOP BAR &amp; DASHBOARD CARDS — VISUAL GUIDE</text>
+
+  <!-- Simulated Navbar -->
+  <rect x="28" y="50" width="864" height="62" rx="14" fill="#15151c" stroke="#2e2e3a" stroke-width="1.5"/>
+  <rect x="44" y="65" width="32" height="32" rx="8" fill="#e5ff00"/>
+  <text x="53" y="86" fill="#09090b" font-family="Inter,sans-serif" font-size="14" font-weight="900">A</text>
+  <text x="86" y="86" fill="#ffffff" font-family="Inter,sans-serif" font-size="15" font-weight="900">AegisPay</text>
+
+  <!-- Status pill -->
+  <rect x="275" y="67" width="150" height="28" rx="14" fill="#052e16" stroke="#16a34a"/>
+  <circle cx="291" cy="81" r="4" fill="#10b981"/>
+  <text x="302" y="85" fill="#6ee7b7" font-family="Inter,sans-serif" font-size="11" font-weight="700">Guardrails Armed</text>
+
+  <!-- Buttons -->
+  <rect x="438" y="67" width="98" height="28" rx="8" fill="#1f1f29" stroke="#3f3f4e"/>
+  <text x="451" y="85" fill="#ffffff" font-family="Inter,sans-serif" font-size="11" font-weight="700">Aevum (44005)</text>
+
+  <rect x="544" y="67" width="64" height="28" rx="8" fill="#1f1f29" stroke="#3f3f4e"/>
+  <text x="556" y="85" fill="#ffffff" font-family="Inter,sans-serif" font-size="11" font-weight="700">+ tUSD8</text>
+
+  <rect x="616" y="67" width="64" height="28" rx="8" fill="#1f1f29" stroke="#3f3f4e"/>
+  <text x="630" y="85" fill="#ffffff" font-family="Inter,sans-serif" font-size="11" font-weight="700">Faucet</text>
+
+  <rect x="688" y="67" width="114" height="28" rx="8" fill="#e5ff00"/>
+  <text x="703" y="85" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">Connect Wallet</text>
+
+  <rect x="810" y="67" width="28" height="28" rx="8" fill="#1f1f29" stroke="#3f3f4e"/>
+  <circle cx="824" cy="81" r="5" fill="#e5ff00"/>
+
+  <!-- Callout Badges for Navbar -->
+  <circle cx="350" cy="126" r="11" fill="#e5ff00"/>
+  <text x="346" y="130" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">1</text>
+  <text x="275" y="152" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Green = AI active</text>
+  <text x="275" y="167" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Red = Kill Switch ON</text>
+
+  <circle cx="487" cy="126" r="11" fill="#e5ff00"/>
+  <text x="483" y="130" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">2</text>
+  <text x="425" y="152" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">1-Click add QDay</text>
+  <text x="425" y="167" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">network + tUSD8</text>
+
+  <circle cx="648" cy="126" r="11" fill="#e5ff00"/>
+  <text x="644" y="130" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">3</text>
+  <text x="580" y="152" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Get free test</text>
+  <text x="580" y="167" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">coins &amp; gas</text>
+
+  <circle cx="745" cy="126" r="11" fill="#e5ff00"/>
+  <text x="741" y="130" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">4</text>
+  <text x="692" y="152" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Link MetaMask</text>
+  <text x="692" y="167" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">or Rabby wallet</text>
+
+  <circle cx="824" cy="126" r="11" fill="#e5ff00"/>
+  <text x="820" y="130" fill="#09090b" font-family="Inter,sans-serif" font-size="11" font-weight="900">5</text>
+  <text x="792" y="152" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Light / Dark</text>
+  <text x="792" y="167" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11">Theme</text>
+
+  <!-- 4 KPI Cards -->
+  <rect x="28" y="192" width="204" height="94" rx="14" fill="#15151c" stroke="#2e2e3a"/>
+  <text x="44" y="216" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10" font-weight="700">POLICYVAULT BALANCE</text>
+  <text x="44" y="246" fill="#ffffff" font-family="Inter,sans-serif" font-size="20" font-weight="900">1000.00 tUSD8</text>
+  <text x="44" y="268" fill="#8b8b96" font-family="Inter,sans-serif" font-size="11">Company money in vault</text>
+
+  <rect x="248" y="192" width="204" height="94" rx="14" fill="#15151c" stroke="#2e2e3a"/>
+  <text x="264" y="216" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10" font-weight="700">AI AUTO-PAY GUARDRAIL</text>
+  <text x="264" y="246" fill="#ffffff" font-family="Inter,sans-serif" font-size="20" font-weight="900">50.00 / tx</text>
+  <text x="264" y="268" fill="#8b8b96" font-family="Inter,sans-serif" font-size="11">Max AI pays without asking</text>
+
+  <rect x="468" y="192" width="204" height="94" rx="14" fill="#15151c" stroke="#2e2e3a"/>
+  <text x="484" y="216" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10" font-weight="700">SESSION BUDGET USED</text>
+  <text x="484" y="246" fill="#ffffff" font-family="Inter,sans-serif" font-size="20" font-weight="900">0.00 / 200.00</text>
+  <text x="484" y="268" fill="#8b8b96" font-family="Inter,sans-serif" font-size="11">Total AI allowance left</text>
+
+  <rect x="688" y="192" width="204" height="94" rx="14" fill="#15151c" stroke="#e5ff00"/>
+  <text x="704" y="216" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10" font-weight="700">PRIVATE LOCKERS</text>
+  <text x="704" y="246" fill="#e5ff00" font-family="Inter,sans-serif" font-size="20" font-weight="900">ERC-5564</text>
+  <text x="704" y="268" fill="#8b8b96" font-family="Inter,sans-serif" font-size="11">Hidden stealth payouts</text>
+</svg>

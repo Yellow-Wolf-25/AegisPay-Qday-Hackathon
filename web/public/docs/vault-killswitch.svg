@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 270" fill="none">
+  <rect width="920" height="270" rx="20" fill="#0d0d12" stroke="#272730" stroke-width="2"/>
+  <text x="28" y="34" fill="#e5ff00" font-family="Inter,sans-serif" font-size="13" font-weight="800" letter-spacing="1">TAB 2: VAULT GUARDRAILS &amp; 1-CLICK KILL SWITCH</text>
+
+  <!-- Left: Policy Form -->
+  <rect x="28" y="54" width="460" height="190" rx="14" fill="#15151c" stroke="#2e2e3a" stroke-width="1.5"/>
+  <text x="48" y="82" fill="#ffffff" font-family="Inter,sans-serif" font-size="14" font-weight="800">Your Unbreakable AI Rulebook</text>
+  <rect x="48" y="98" width="198" height="44" rx="8" fill="#1d1d26" stroke="#323240"/>
+  <text x="58" y="114" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10">Max Auto-Pay / Bill</text>
+  <text x="58" y="132" fill="#ffffff" font-family="monospace" font-size="13" font-weight="800">50.00 tUSD8</text>
+
+  <rect x="262" y="98" width="206" height="44" rx="8" fill="#1d1d26" stroke="#323240"/>
+  <text x="272" y="114" fill="#8b8b96" font-family="Inter,sans-serif" font-size="10">Total Session Budget</text>
+  <text x="272" y="132" fill="#ffffff" font-family="monospace" font-size="13" font-weight="800">200.00 tUSD8</text>
+
+  <rect x="48" y="154" width="420" height="32" rx="8" fill="#1d1d26" stroke="#323240"/>
+  <text x="60" y="174" fill="#d4d4d8" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Confirmation of Payee Only: [ CHECKED ]</text>
+
+  <rect x="48" y="196" width="420" height="34" rx="9" fill="#e5ff00"/>
+  <text x="155" y="217" fill="#09090b" font-family="Inter,sans-serif" font-size="12" font-weight="900">Save On-Chain Policy Guardrails</text>
+
+  <!-- Right: Kill Switch -->
+  <rect x="510" y="54" width="382" height="190" rx="14" fill="#15151c" stroke="#e11d48" stroke-width="1.5"/>
+  <text x="530" y="82" fill="#ffffff" font-family="Inter,sans-serif" font-size="14" font-weight="800">Emergency Kill Switch</text>
+  <rect x="808" y="67" width="64" height="22" rx="11" fill="#10b981"/>
+  <text x="820" y="82" fill="#ffffff" font-family="Inter,sans-serif" font-size="10" font-weight="900">ACTIVE</text>
+
+  <text x="530" y="112" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12">See anything suspicious? Click once to</text>
+  <text x="530" y="130" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12">instantly shut off the AI's key forever.</text>
+  <text x="530" y="148" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12">Your vault money stays 100% safe.</text>
+
+  <rect x="530" y="180" width="342" height="44" rx="10" fill="#ff2e4c" stroke="#09090b" stroke-width="1.5"/>
+  <text x="576" y="207" fill="#ffffff" font-family="Inter,sans-serif" font-size="12" font-weight="900">REVOKE AI SESSION IMMEDIATELY</text>
+</svg>

@@ -1,0 +1,44 @@
+[package]
+name = "aegispay-engine"
+version = "0.1.0"
+edition = "2021"
+description = "AegisPay Rust Engine: x402 Facilitator, ERC-5564 Stealth Crypto, Gasless Operator Relayer & AI AP Copilot for QDay Aevum"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+dotenvy = "0.15"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Cryptography: Real secp256k1 Stealth Addresses + EVM Keccak + Base64 x402 Headers
+k256 = { version = "0.13", features = ["ecdsa", "ecdh", "arithmetic"] }
+tiny-keccak = { version = "2", features = ["keccak"] }
+hex = "0.4"
+base64 = "0.22"
+rand = "0.8"
+
+# EVM / QDay Aevum (Chain ID 44005) EIP-712 & Contract Interaction
+alloy = { version = "1", default-features = false, features = [
+    "contract",
+    "providers",
+    "rpc-types",
+    "signers",
+    "signer-local",
+    "sol-types",
+    "network",
+    "transport-http",
+    "reqwest-rustls-tls",
+    "consensus",
+] }
+
+# Optional Gemini LLM API client (pure rustls - no OpenSSL required on Windows)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
