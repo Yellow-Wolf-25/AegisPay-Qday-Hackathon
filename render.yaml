@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: aegispay-rust-engine
+    runtime: docker
+    rootDir: rust-engine
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: AEVUM_RPC_URL
+        value: https://rpc-test.qday.info
+      - key: AEVUM_CHAIN_ID
+        value: "44005"
+      - key: TUSD8_ADDRESS
+        value: 0x456569838f1d43009A91ebA4263147Afd7233483
+      - key: PAYEE_REGISTRY_ADDRESS
+        value: 0x0Cfe36a480C0a8e52fc03b2209615815c78B09B6
+      - key: STEALTH_ANNOUNCER_ADDRESS
+        value: 0x67fCdEc4031f85181ef61486a307CE4a17D1f9ff
+      - key: POLICY_VAULT_ADDRESS
+        value: 0xda5c50464ADEc71cE4346C77aCB24596541945Bd
+      - key: FACILITATOR_PRIVATE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

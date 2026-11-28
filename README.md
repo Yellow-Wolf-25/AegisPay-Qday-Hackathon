@@ -124,6 +124,20 @@ npm --prefix web run build
 
 ---
 
+## 1-Click Cloud Hosting (Free Tier: Render + Vercel)
+
+1. **Deploy Rust Engine on [Render](https://render.com) (using `render.yaml`):**
+   - Go to **New → Blueprint** and select this GitHub repo.
+   - Render automatically detects [`render.yaml`](./render.yaml) and [`rust-engine/Dockerfile`](./rust-engine/Dockerfile), pre-filling all QDay Aevum (`44005`) contract addresses.
+   - Paste your optional `FACILITATOR_PRIVATE_KEY` (dedicated testnet burner) and `GEMINI_API_KEY` when prompted, then deploy.
+   - Copy your live engine URL (e.g. `https://aegispay-rust-engine.onrender.com`).
+2. **Deploy Next.js Website on [Vercel](https://vercel.com):**
+   - Import this GitHub repo and set **Root Directory** to `web`.
+   - Add one environment variable: `NEXT_PUBLIC_ENGINE_URL` = your Render engine URL.
+   - Click **Deploy**.
+
+---
+
 ## 2.5-Minute Live Demo Walkthrough (For Judges)
 
 1. **Home (`/`) & Docs (`/docs`):** Show transparent `$0` fee structure, Neon-Yellow Dark/Light toggle, and beginner visual guide.
