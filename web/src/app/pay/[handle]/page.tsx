@@ -4,16 +4,28 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { ArrowLeft, CheckCircle2, Lock, Shield, ShieldCheck, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, ShieldCheck, Lock } from "lucide-react";
 import { api, type CopilotResult, type PayeeRecord } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
+import { Navbar } from "@/components/Navbar";
+import { AegisLogo } from "@/components/AegisLogo";
+import { X402Inspector } from "@/components/X402Inspector";
+
+const AMOUNT_PRESETS = [
+  { label: "$18.50", value: "18.50", hint: "Instant Pay" },
+  { label: "$25.00", value: "25.00", hint: "Instant Pay" },
+  { label: "$45.00", value: "45.00", hint: "Instant Pay" },
+  { label: "$120.00", value: "120.00", hint: "Needs Approval" },
+];
 
 export default function ShareablePayLinkPage() {
+  const { darkMode, toggleTheme } = useTheme();
   const params = useParams();
   const handle = String(params?.handle || "acme-cloud");
 
   const [payee, setPayee] = useState<PayeeRecord | null>(null);
   const [amount, setAmount] = useState("25.00");
-  const [memo, setMemo] = useState("Freelance milestone settlement");
+  const [memo, setMemo] = useState("Monthly cloud hosting invoice");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CopilotResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +37,7 @@ export default function ShareablePayLinkPage() {
         const found = st.payees.find((p) => p.handle.toLowerCase() === handle.toLowerCase());
         setPayee(found || null);
       })
-      .catch(() => setError("Rust Engine offline — start rust-engine on port 8402."));
+      .catch(() => setError("Server is offline — make sure the backend service is running."));
   }, [handle]);
 
   async function handlePay(e: React.FormEvent) {
@@ -44,148 +56,201 @@ export default function ShareablePayLinkPage() {
   }
 
   return (
-    <div className="min-h-screen px-4 py-10">
-      <div className="mx-auto max-w-xl">
+    <div className="min-h-screen pb-20">
+      <Navbar darkMode={darkMode} onToggleTheme={toggleTheme} />
+
+      <main className="mx-auto max-w-5xl px-4 pt-8 sm:px-6 sm:pt-12">
         <Link
           href="/app"
-          className="mb-6 inline-flex items-center gap-1.5 text-xs font-bold underline"
+          className="mb-6 inline-flex items-center gap-1.5 text-xs font-semibold"
           style={{ color: "var(--text-muted)" }}
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to AegisPay Vault Dashboard
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Dashboard
         </Link>
 
-        <div className="aegis-card p-6 sm:p-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-black"
-                style={{ backgroundColor: "var(--bg-accent)", color: "#09090b" }}
-              >
-                <Shield className="h-5 w-5 stroke-[2.5]" />
+        <div className="aegis-elevated grid overflow-hidden lg:grid-cols-12">
+          {/* Left 5 Cols: Merchant Summary */}
+          <div
+            className="flex flex-col justify-between p-6 sm:p-9 lg:col-span-5"
+            style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-text)" }}
+          >
+            <div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <AegisLogo size={26} inverted />
+                  <span className="text-xs font-medium text-stone-300">Payment Request</span>
+                </div>
+                {payee?.verified !== false ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" /> Verified Vendor
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                    Unverified
+                  </span>
+                )}
               </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                  AegisPay Private Pay Link
+
+              <div className="mt-8">
+                <p className="text-xs text-stone-400">Pay to</p>
+                <h1 className="font-display mt-1 text-xl font-bold text-white">
+                  {payee ? payee.displayName : "Acme Cloud Infrastructure Inc."}
+                </h1>
+                <p className="mt-0.5 font-mono text-xs text-[#e5b84b]">@{handle}</p>
+
+                <p className="font-display tabular-nums mt-6 text-4xl font-bold text-white">
+                  ${amount}{" "}
+                  <span className="text-sm font-normal text-stone-400">USD</span>
                 </p>
-                <h1 className="font-mono text-lg font-black">@{handle}</h1>
+              </div>
+
+              <div className="mt-8 space-y-2.5 border-t border-white/10 pt-5 text-xs text-stone-300">
+                <div className="flex justify-between">
+                  <span className="text-stone-400">Subtotal</span>
+                  <span className="font-mono tabular-nums">${amount}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-stone-400">Privacy Protection</span>
+                  <span className="text-emerald-300">Private One-Time Account</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-stone-400">Transfer Fee</span>
+                  <span className="font-mono">$0.00 (Free)</span>
+                </div>
               </div>
             </div>
 
-            {payee?.verified && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold"
+            <div className="mt-8 flex items-center gap-3.5 rounded-xl border border-white/10 bg-white/[0.05] p-3.5">
+              <div className="rounded-lg bg-white p-2">
+                <QRCodeSVG
+                  value={
+                    typeof window !== "undefined"
+                      ? window.location.href
+                      : `https://aegispay.io/pay/${handle}`
+                  }
+                  size={64}
+                />
+              </div>
+              <div className="text-xs">
+                <p className="font-semibold text-white">Scan to Pay on Mobile</p>
+                <p className="mt-0.5 text-stone-400">
+                  Keeps both your balance and the vendor&apos;s main wallet private.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Right 7 Cols: Payment Form */}
+          <div className="p-6 sm:p-9 lg:col-span-7" style={{ backgroundColor: "var(--bg-surface)" }}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-lg font-bold">Complete Payment</h2>
+                <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                  Bills within your $50 limit go through immediately; larger bills wait for approval.
+                </p>
+              </div>
+              <Lock className="h-4 w-4" style={{ color: "var(--accent)" }} />
+            </div>
+
+            <div className="mt-5">
+              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Quick Sample Amounts
+              </label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {AMOUNT_PRESETS.map((p) => {
+                  const active = amount === p.value;
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setAmount(p.value)}
+                      className="rounded-lg border px-2.5 py-2 text-left transition-all cursor-pointer"
+                      style={{
+                        borderColor: active ? "var(--accent)" : "var(--border-hairline)",
+                        backgroundColor: active ? "var(--accent-soft)" : "var(--bg-subtle)",
+                      }}
+                    >
+                      <span className="block font-mono text-xs font-bold">{p.label}</span>
+                      <span className="block text-[10px]" style={{ color: "var(--text-muted)" }}>
+                        {p.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <form onSubmit={handlePay} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Amount ($)</label>
+                <input
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="input-field tabular-nums w-full px-3.5 py-2.5 font-mono text-base font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Note or Invoice Number</label>
+                <input
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  className="input-field w-full px-3.5 py-2.5"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="btn-ink w-full py-3 text-sm cursor-pointer"
+              >
+                {busy ? "Sending Payment..." : `Pay $${amount} Now`}
+              </button>
+            </form>
+
+            {error && (
+              <div
+                className="mt-4 rounded-lg border p-3 text-xs"
                 style={{
-                  backgroundColor: "var(--success-bg)",
-                  color: "var(--success-text)",
-                  borderColor: "var(--success-border)",
+                  backgroundColor: "var(--status-err-bg)",
+                  borderColor: "var(--status-err-border)",
+                  color: "var(--status-err-text)",
                 }}
               >
-                <ShieldCheck className="h-3.5 w-3.5" /> CoP Verified
-              </span>
+                {error}
+              </div>
+            )}
+
+            {result && (
+              <div className="aegis-well mt-6 space-y-2 p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-sm font-bold">Payment Status</span>
+                  {result.decision === "AUTO_PAID" && <span className="pill-ok">Paid Instantly</span>}
+                  {result.decision === "QUEUED_FOR_APPROVAL" && (
+                    <span className="pill-warn">Saved for Approval</span>
+                  )}
+                  {result.decision === "BLOCKED_BY_POLICY_VAULT" && (
+                    <span className="pill-err">Blocked Safely</span>
+                  )}
+                </div>
+                <p style={{ color: "var(--text-secondary)" }}>{result.summary}</p>
+                {result.x402Trace?.step3Settlement && (
+                  <a
+                    href={result.x402Trace.step3Settlement.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 pt-1 font-semibold underline"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    View Network Receipt <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                {result.x402Trace && <X402Inspector trace={result.x402Trace} />}
+              </div>
             )}
           </div>
-
-          <p className="mt-3 text-sm font-semibold">
-            {payee ? payee.displayName : "Unregistered / Unverified Handle"}
-          </p>
-          <p className="mt-1 flex items-center gap-1.5 text-xs" style={{ color: "var(--text-muted)" }}>
-            <Lock className="h-3.5 w-3.5" />
-            Funds settle into a brand-new 1-time stealth address on QDay Aevum (44005). Main wallet never exposed.
-          </p>
-
-          <form onSubmit={handlePay} className="mt-6 space-y-4">
-            <div>
-              <label className="mb-1 block text-xs font-bold">Amount (tUSD8)</label>
-              <input
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="aegis-input w-full px-3.5 py-2.5 font-mono text-lg font-black"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold">Memo / Invoice Note</label>
-              <input
-                value={memo}
-                onChange={(e) => setMemo(e.target.value)}
-                className="aegis-input w-full px-3.5 py-2.5 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="aegis-btn-primary w-full rounded-xl py-3 text-sm cursor-pointer"
-            >
-              {busy ? "Settling Privately via x402..." : `Pay ${amount} tUSD8 Privately`}
-            </button>
-          </form>
-
-          {error && (
-            <div
-              className="mt-4 rounded-xl border p-3 text-xs font-semibold"
-              style={{
-                backgroundColor: "var(--danger-bg)",
-                borderColor: "var(--danger-border)",
-                color: "var(--danger-text)",
-              }}
-            >
-              {error}
-            </div>
-          )}
-
-          {result && (
-            <div
-              className="mt-5 rounded-xl border p-4 text-xs"
-              style={{
-                backgroundColor:
-                  result.decision === "AUTO_PAID" ? "var(--success-bg)" : "var(--warn-bg)",
-                borderColor:
-                  result.decision === "AUTO_PAID" ? "var(--success-border)" : "var(--warn-border)",
-                color:
-                  result.decision === "AUTO_PAID" ? "var(--success-text)" : "var(--warn-text)",
-              }}
-            >
-              <p className="flex items-center gap-1.5 text-sm font-black">
-                <CheckCircle2 className="h-4 w-4" /> {result.decision.replaceAll("_", " ")}
-              </p>
-              <p className="mt-1">{result.summary}</p>
-              {result.x402Trace?.step3Settlement && (
-                <a
-                  href={result.x402Trace.step3Settlement.explorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 font-mono underline"
-                >
-                  View Stealth Tx on Aevum Explorer <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
-          )}
-
-          <div
-            className="mt-6 flex items-center gap-4 rounded-xl border p-4"
-            style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-          >
-            <div className="rounded-lg bg-white p-2">
-              <QRCodeSVG
-                value={
-                  typeof window !== "undefined"
-                    ? window.location.href
-                    : `https://aegispay.io/pay/${handle}`
-                }
-                size={76}
-              />
-            </div>
-            <div className="text-xs">
-              <p className="font-bold">Scan to Pay @{handle}</p>
-              <p className="mt-0.5" style={{ color: "var(--text-muted)" }}>
-                Protected by AegisPay Confirmation of Payee + ERC-5564 Stealth Privacy.
-              </p>
-            </div>
-          </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

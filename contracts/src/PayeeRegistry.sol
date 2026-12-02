@@ -198,7 +198,12 @@ contract PayeeRegistry is Ownable {
         if (spendingPubKey.length == 0 && viewingPubKey.length == 0) {
             return false;
         }
-        if (spendingPubKey.length != 33 || viewingPubKey.length != 33) {
+        if (
+            spendingPubKey.length != 33 ||
+            viewingPubKey.length != 33 ||
+            (uint8(spendingPubKey[0]) != 0x02 && uint8(spendingPubKey[0]) != 0x03) ||
+            (uint8(viewingPubKey[0]) != 0x02 && uint8(viewingPubKey[0]) != 0x03)
+        ) {
             revert InvalidStealthPubKeyLength();
         }
         return true;

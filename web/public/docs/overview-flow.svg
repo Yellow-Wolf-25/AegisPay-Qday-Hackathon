@@ -1,48 +1,48 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" fill="none">
-  <rect width="920" height="300" rx="20" fill="#0d0d12" stroke="#272730" stroke-width="2"/>
-  <text x="32" y="38" fill="#e5ff00" font-family="Inter,Segoe UI,sans-serif" font-size="14" font-weight="800" letter-spacing="1">HOW AEGISPAY WORKS (PLAIN ENGLISH)</text>
+  <rect width="920" height="300" rx="8" fill="#faf8f3" stroke="#e5dfd3" stroke-width="2"/>
+  <text x="32" y="38" fill="#141413" font-family="Inter,Segoe UI,sans-serif" font-size="14" font-weight="800" letter-spacing="1">HOW AEGISPAY WORKS (PLAIN ENGLISH)</text>
 
   <!-- Step 1 -->
-  <rect x="32" y="62" width="250" height="206" rx="16" fill="#16161d" stroke="#2e2e3a" stroke-width="2"/>
-  <circle cx="62" cy="96" r="16" fill="#e5ff00"/>
-  <text x="57" y="102" fill="#09090b" font-family="Inter,sans-serif" font-size="14" font-weight="900">1</text>
-  <text x="88" y="101" fill="#ffffff" font-family="Inter,sans-serif" font-size="15" font-weight="800">Set Safe Limits</text>
-  <text x="50" y="134" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">Put digital dollars (tUSD8)</text>
-  <text x="50" y="153" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">in your Vault and give AI a</text>
-  <text x="50" y="172" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">strict rulebook:</text>
-  <rect x="50" y="190" width="214" height="58" rx="10" fill="#09090d" stroke="#e5ff00" stroke-width="1.5"/>
-  <text x="64" y="213" fill="#e5ff00" font-family="monospace" font-size="12" font-weight="700">Max/Bill: 50 tUSD8</text>
-  <text x="64" y="233" fill="#6ee7b7" font-family="monospace" font-size="12" font-weight="700">Verified Vendors: ON</text>
+  <rect x="32" y="62" width="250" height="206" rx="8" fill="#ffffff" stroke="#e5dfd3" stroke-width="2"/>
+  <circle cx="62" cy="96" r="16" fill="#141413"/>
+  <text x="57" y="102" fill="#ffffff" font-family="Inter,sans-serif" font-size="14" font-weight="900">1</text>
+  <text x="88" y="101" fill="#141413" font-family="Inter,sans-serif" font-size="15" font-weight="800">Set Safe Limits</text>
+  <text x="50" y="134" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">Put digital dollars (tUSD8)</text>
+  <text x="50" y="153" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">in your Vault and give AI a</text>
+  <text x="50" y="172" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">strict rulebook:</text>
+  <rect x="50" y="190" width="214" height="58" rx="6" fill="#f3efe6" stroke="#141413" stroke-width="1.5"/>
+  <text x="64" y="213" fill="#141413" font-family="monospace" font-size="12" font-weight="700">Max/Bill: 50 tUSD8</text>
+  <text x="64" y="233" fill="#067647" font-family="monospace" font-size="12" font-weight="700">Verified Vendors: ON</text>
 
   <!-- Arrow 1->2 -->
-  <path d="M292 165 L328 165" stroke="#e5ff00" stroke-width="3" stroke-linecap="round"/>
-  <polygon points="326,158 338,165 326,172" fill="#e5ff00"/>
+  <path d="M292 165 L328 165" stroke="#141413" stroke-width="3" stroke-linecap="round"/>
+  <polygon points="326,158 338,165 326,172" fill="#141413"/>
 
   <!-- Step 2 -->
-  <rect x="342" y="62" width="250" height="206" rx="16" fill="#16161d" stroke="#2e2e3a" stroke-width="2"/>
-  <circle cx="372" cy="96" r="16" fill="#e5ff00"/>
-  <text x="367" y="102" fill="#09090b" font-family="Inter,sans-serif" font-size="14" font-weight="900">2</text>
-  <text x="398" y="101" fill="#ffffff" font-family="Inter,sans-serif" font-size="15" font-weight="800">AI Pays or Blocks</text>
-  <text x="360" y="134" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">Drop in any invoice:</text>
-  <rect x="360" y="148" width="214" height="30" rx="8" fill="#052e16" stroke="#16a34a"/>
-  <text x="372" y="167" fill="#6ee7b7" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Under $50 -&gt; Auto-Paid</text>
-  <rect x="360" y="185" width="214" height="30" rx="8" fill="#451a03" stroke="#d97706"/>
-  <text x="372" y="204" fill="#fcd34d" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Over $50 -&gt; You Approve</text>
-  <rect x="360" y="222" width="214" height="30" rx="8" fill="#4c0519" stroke="#e11d48"/>
-  <text x="372" y="241" fill="#fda4af" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Scam/Hack -&gt; Blocked!</text>
+  <rect x="342" y="62" width="250" height="206" rx="8" fill="#ffffff" stroke="#e5dfd3" stroke-width="2"/>
+  <circle cx="372" cy="96" r="16" fill="#141413"/>
+  <text x="367" y="102" fill="#ffffff" font-family="Inter,sans-serif" font-size="14" font-weight="900">2</text>
+  <text x="398" y="101" fill="#141413" font-family="Inter,sans-serif" font-size="15" font-weight="800">AI Pays or Blocks</text>
+  <text x="360" y="134" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">Drop in any invoice:</text>
+  <rect x="360" y="148" width="214" height="30" rx="8" fill="#ecfdf3" stroke="#abefc6"/>
+  <text x="372" y="167" fill="#067647" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Under $50 -&gt; Auto-Paid</text>
+  <rect x="360" y="185" width="214" height="30" rx="8" fill="#fffaeb" stroke="#fedf89"/>
+  <text x="372" y="204" fill="#b54708" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Over $50 -&gt; You Approve</text>
+  <rect x="360" y="222" width="214" height="30" rx="8" fill="#fef3f2" stroke="#fecdca"/>
+  <text x="372" y="241" fill="#b42318" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">Scam/Hack -&gt; Blocked!</text>
 
   <!-- Arrow 2->3 -->
-  <path d="M602 165 L638 165" stroke="#e5ff00" stroke-width="3" stroke-linecap="round"/>
-  <polygon points="636,158 648,165 636,172" fill="#e5ff00"/>
+  <path d="M602 165 L638 165" stroke="#141413" stroke-width="3" stroke-linecap="round"/>
+  <polygon points="636,158 648,165 636,172" fill="#141413"/>
 
   <!-- Step 3 -->
-  <rect x="652" y="62" width="236" height="206" rx="16" fill="#16161d" stroke="#e5ff00" stroke-width="2"/>
-  <circle cx="682" cy="96" r="16" fill="#e5ff00"/>
-  <text x="677" y="102" fill="#09090b" font-family="Inter,sans-serif" font-size="14" font-weight="900">3</text>
-  <text x="708" y="101" fill="#ffffff" font-family="Inter,sans-serif" font-size="15" font-weight="800">Private Claim</text>
-  <text x="670" y="134" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">Money lands in a 1-time</text>
-  <text x="670" y="153" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">Secret Locker. Nobody sees</text>
-  <text x="670" y="172" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="12.5">your real wallet or balance.</text>
-  <rect x="670" y="194" width="200" height="48" rx="10" fill="#e5ff00"/>
-  <text x="696" y="223" fill="#09090b" font-family="Inter,sans-serif" font-size="13" font-weight="900">Claim Gasless ($0 Fee)</text>
+  <rect x="652" y="62" width="236" height="206" rx="8" fill="#ffffff" stroke="#141413" stroke-width="2"/>
+  <circle cx="682" cy="96" r="16" fill="#141413"/>
+  <text x="677" y="102" fill="#ffffff" font-family="Inter,sans-serif" font-size="14" font-weight="900">3</text>
+  <text x="708" y="101" fill="#141413" font-family="Inter,sans-serif" font-size="15" font-weight="800">Private Claim</text>
+  <text x="670" y="134" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">Money lands in a 1-time</text>
+  <text x="670" y="153" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">Secret Locker. Nobody sees</text>
+  <text x="670" y="172" fill="#3d3a34" font-family="Inter,sans-serif" font-size="12.5">your real wallet or balance.</text>
+  <rect x="670" y="194" width="200" height="48" rx="6" fill="#141413"/>
+  <text x="696" y="223" fill="#ffffff" font-family="Inter,sans-serif" font-size="13" font-weight="900">Claim Gasless ($0 Fee)</text>
 </svg>

@@ -3,20 +3,16 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
+import { QrCode, ExternalLink, Copy, Check, Plus } from "lucide-react";
 import {
-  CheckCircle2,
-  Eye,
-  KeyRound,
-  Lock,
-  Plus,
-  QrCode,
-  Send,
-  ShieldCheck,
-  ExternalLink,
-  Copy,
-  Check,
-} from "lucide-react";
-import { api, type EngineState, type PayeeRecord, type ScannedStealthMatch } from "@/lib/api";
+  api,
+  getLocalStealthKeys,
+  saveLocalStealthKeys,
+  type EngineState,
+  type PayeeRecord,
+  type ScannedStealthMatch,
+  type StealthKeyBundle,
+} from "@/lib/api";
 import { shortAddr } from "@/lib/aevum";
 
 interface StealthInboxPanelProps {
@@ -25,9 +21,14 @@ interface StealthInboxPanelProps {
 }
 
 export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) {
+  const [showAddForm, setShowAddForm] = useState(false);
   const [newHandle, setNewHandle] = useState("");
   const [newDisplay, setNewDisplay] = useState("");
   const [regBusy, setRegBusy] = useState(false);
+  const [freshKeyBackup, setFreshKeyBackup] = useState<{
+    handle: string;
+    keys: StealthKeyBundle;
+  } | null>(null);
 
   const [selectedPayeeHandle, setSelectedPayeeHandle] = useState<string>(
     state.payees[0]?.handle || "acme-cloud"
@@ -45,18 +46,36 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
 
   const activePayee = state.payees.find((p) => p.handle === selectedPayeeHandle) || state.payees[0];
 
+  function resolvePayeeSecrets(payee?: PayeeRecord): { viewPriv: string; spendPriv: string } {
+    if (!payee) return { viewPriv: "", spendPriv: "" };
+    const local = getLocalStealthKeys(payee.handle);
+    if (local) {
+      return { viewPriv: local.viewingPrivKey, spendPriv: local.spendingPrivKey };
+    }
+    return {
+      viewPriv: payee.demoViewingPrivKey || "",
+      spendPriv: payee.demoSpendingPrivKey || "",
+    };
+  }
+
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     if (!newHandle.trim() || !newDisplay.trim()) return;
     setRegBusy(true);
     setStatusMsg(null);
     try {
-      await api.registerPayee(newHandle.trim(), newDisplay.trim());
-      setSelectedPayeeHandle(newHandle.trim().toLowerCase());
+      const cleanHandle = newHandle.trim().replace(/^@/, "").toLowerCase();
+      const res = await api.registerPayee(cleanHandle, newDisplay.trim());
+      if (res.stealthKeys) {
+        saveLocalStealthKeys(cleanHandle, res.stealthKeys);
+        setFreshKeyBackup({ handle: cleanHandle, keys: res.stealthKeys });
+      }
+      setSelectedPayeeHandle(cleanHandle);
       setNewHandle("");
       setNewDisplay("");
+      setShowAddForm(false);
       await onRefresh();
-      setStatusMsg("Verified Payee registered with fresh ERC-5564 Stealth Meta-Address!");
+      setStatusMsg(`Added @${cleanHandle} to your approved vendors. Private receiving keys saved in this browser.`);
     } catch (err: unknown) {
       setStatusMsg((err as Error).message);
     } finally {
@@ -68,21 +87,18 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
     setScanBusy(true);
     setStatusMsg(null);
     try {
-      const viewPriv = useCustomAuditorKeys
-        ? auditorViewKey.trim()
-        : activePayee?.demoViewingPrivKey || "";
+      const secrets = resolvePayeeSecrets(activePayee);
+      const viewPriv = useCustomAuditorKeys ? auditorViewKey.trim() : secrets.viewPriv;
       const spendPub = useCustomAuditorKeys
         ? auditorSpendPub.trim()
         : activePayee?.spendingPubKey || "";
 
       if (!viewPriv || !spendPub) {
-        throw new Error("Select a vendor or paste a Viewing Key + Spending PubKey to scan.");
+        throw new Error("Choose a vendor or fill in the Accountant Read-Only Access fields first.");
       }
       const res = await api.scanWithViewKey(viewPriv, spendPub);
       setScanMatches(res.matches);
-      setStatusMsg(
-        `Scanned StealthAnnouncer with Read-Only View Key: found ${res.count} hidden payment(s).`
-      );
+      setStatusMsg(`Checked private inbox: found ${res.count} payment(s).`);
     } catch (err: unknown) {
       setStatusMsg((err as Error).message);
     } finally {
@@ -91,8 +107,9 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
   }
 
   async function handleClaim(annId: string) {
-    if (!activePayee?.demoSpendingPrivKey || !activePayee?.demoViewingPrivKey) {
-      setStatusMsg("Spending key is required locally to unlock this stealth locker.");
+    const secrets = resolvePayeeSecrets(activePayee);
+    if (!secrets.spendPriv || !secrets.viewPriv) {
+      setStatusMsg("Private withdrawal key is not stored in this browser.");
       return;
     }
     setClaimBusyId(annId);
@@ -101,13 +118,13 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
       const res = await api.claimStealthPrivately({
         announcementId: annId,
         destinationAddress: claimDest.trim(),
-        spendingPrivKey: activePayee.demoSpendingPrivKey,
-        viewingPrivKey: activePayee.demoViewingPrivKey,
+        spendingPrivKey: secrets.spendPriv,
+        viewingPrivKey: secrets.viewPriv,
       });
       await onRefresh();
       await handleScan(false);
       setStatusMsg(
-        `Gasless Claim Complete! Swept ${res.amountTusd8} tUSD8 -> ${shortAddr(res.destinationAddress)} (Operator fee: $0.00).`
+        `Withdrew $${res.amountTusd8} to ${shortAddr(res.destinationAddress)} ($0.00 fee).`
       );
     } catch (err: unknown) {
       setStatusMsg((err as Error).message);
@@ -118,7 +135,8 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
 
   function loadDemoAuditorKeys() {
     if (!activePayee) return;
-    setAuditorViewKey(activePayee.demoViewingPrivKey || "");
+    const secrets = resolvePayeeSecrets(activePayee);
+    setAuditorViewKey(secrets.viewPriv);
     setAuditorSpendPub(activePayee.spendingPubKey);
   }
 
@@ -126,187 +144,240 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
     const url = `${window.location.origin}/pay/${handle}`;
     navigator.clipboard.writeText(url);
     setCopiedHandle(handle);
-    setTimeout(() => setCopiedHandle(null), 1800);
+    setTimeout(() => setCopiedHandle(null), 1600);
   }
+
+  const displayedLockers =
+    scanMatches ??
+    state.announcements
+      .filter((a) => a.payeeHandle === selectedPayeeHandle)
+      .map((a) => ({
+        announcement: a,
+        sharedSecretHash: "",
+        auditorReadableOnly: true,
+      }));
 
   return (
     <div className="space-y-6">
       {statusMsg && (
-        <div
-          className="rounded-xl border px-4 py-3 text-sm font-medium"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--bg-accent)",
-          }}
-        >
-          {statusMsg}
+        <div className="aegis-surface flex items-center justify-between px-4 py-3 text-xs font-medium">
+          <span>{statusMsg}</span>
+          <button
+            onClick={() => setStatusMsg(null)}
+            className="ml-4 underline cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Top Grid: Confirmation of Payee Directory + Register New Payee */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="aegis-card p-5 lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-extrabold">
-                <ShieldCheck className="h-5 w-5" />
-                Confirmation of Payee (CoP) Directory
-              </h2>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Verified handles linked to ERC-5564 Stealth Meta-Addresses + shareable Private Pay Links.
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {state.payees.map((p) => (
-              <div
-                key={p.handle}
-                className="flex flex-col justify-between gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-extrabold">@{p.handle}</span>
-                    {p.verified && (
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold"
-                        style={{
-                          backgroundColor: "var(--success-bg)",
-                          color: "var(--success-text)",
-                          borderColor: "var(--success-border)",
-                        }}
-                      >
-                        <CheckCircle2 className="h-3 w-3" /> CoP Verified
-                      </span>
-                    )}
-                    <span className="rounded-full bg-[#e5ff00] px-2 py-0.5 text-[10px] font-black text-black">
-                      STEALTH ON
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs font-semibold">{p.displayName}</p>
-                  <p className="mt-1 truncate font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                    Stealth Spend PubKey: {shortAddr(p.spendingPubKey)} · View PubKey: {shortAddr(p.viewingPubKey)}
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => copyPayLink(p.handle)}
-                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-                    style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-                  >
-                    {copiedHandle === p.handle ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                    Copy Link
-                  </button>
-                  <button
-                    onClick={() => setQrPayee(qrPayee?.handle === p.handle ? null : p)}
-                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-                    style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-                  >
-                    <QrCode className="h-3.5 w-3.5" /> QR
-                  </button>
-                  <Link
-                    href={`/pay/${p.handle}`}
-                    className="aegis-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
-                  >
-                    Pay Link <ExternalLink className="h-3 w-3" />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {qrPayee && (
-            <div
-              className="mt-4 flex flex-col items-center gap-4 rounded-xl border p-4 sm:flex-row"
-              style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--bg-accent)" }}
+      {freshKeyBackup && (
+        <div className="aegis-surface p-4 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold">
+              Private Receiving Pass Created for @{freshKeyBackup.handle}
+            </span>
+            <button
+              onClick={() => setFreshKeyBackup(null)}
+              className="underline cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
-              <div className="rounded-xl bg-white p-3">
-                <QRCodeSVG
-                  value={
-                    typeof window !== "undefined"
-                      ? `${window.location.origin}/pay/${qrPayee.handle}`
-                      : `https://aegispay.io/pay/${qrPayee.handle}`
-                  }
-                  size={112}
-                />
-              </div>
-              <div className="space-y-1 text-center sm:text-left">
-                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                  Shareable Private Payment Link
-                </p>
-                <p className="text-base font-extrabold">{qrPayee.displayName}</p>
-                <p className="font-mono text-xs">/pay/{qrPayee.handle}</p>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Anyone scanning this pays tUSD8 into a brand-new 1-time stealth locker — your main wallet stays 100% hidden.
-                </p>
-              </div>
+              Close
+            </button>
+          </div>
+          <p className="mt-1" style={{ color: "var(--text-muted)" }}>
+            Saved privately on your device so only you can withdraw incoming payments.
+          </p>
+          <div className="mt-3 grid gap-2 font-mono text-[11px] sm:grid-cols-2">
+            <div className="aegis-well truncate p-2.5">
+              Accountant View Pass: {freshKeyBackup.keys.viewingPrivKey}
             </div>
-          )}
+            <div className="aegis-well truncate p-2.5">
+              Account ID: {freshKeyBackup.keys.spendingPubKey}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Approved Vendors Directory */}
+      <div className="aegis-surface overflow-hidden">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4"
+          style={{ borderColor: "var(--border-hairline)" }}
+        >
+          <div>
+            <h2 className="font-display text-base font-bold">Approved Vendors</h2>
+            <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+              Trusted businesses and contractors your assistant is allowed to pay automatically.
+            </p>
+          </div>
+          <button
+            onClick={() => setShowAddForm(!showAddForm)}
+            className="btn-ink inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {showAddForm ? "Cancel" : "Add Vendor"}
+          </button>
         </div>
 
-        {/* Register Payee Form */}
-        <form onSubmit={handleRegister} className="aegis-card flex flex-col justify-between p-5">
-          <div className="space-y-3">
-            <h3 className="flex items-center gap-2 text-base font-extrabold">
-              <Plus className="h-4 w-4" />
-              Register Verified Payee
-            </h3>
-            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-              Generates a fresh secp256k1 Spending + Viewing keypair in Rust and registers a Confirmation of Payee handle.
-            </p>
-            <div>
-              <label className="mb-1 block text-xs font-bold">Handle (lowercase)</label>
+        {showAddForm && (
+          <form
+            onSubmit={handleRegister}
+            className="grid gap-3 border-b p-5 sm:grid-cols-12"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <div className="sm:col-span-4">
+              <label className="mb-1 block text-xs font-semibold">Vendor Handle</label>
               <input
                 value={newHandle}
                 onChange={(e) => setNewHandle(e.target.value)}
-                placeholder="e.g. nova-studio"
-                className="aegis-input w-full px-3 py-2 text-sm font-mono"
+                placeholder="nova-studio"
+                className="input-field w-full px-3 py-2 font-mono"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold">Verified Business / Freelancer Name</label>
+            <div className="sm:col-span-5">
+              <label className="mb-1 block text-xs font-semibold">Business or Full Name</label>
               <input
                 value={newDisplay}
                 onChange={(e) => setNewDisplay(e.target.value)}
-                placeholder="e.g. Nova Design LLC"
-                className="aegis-input w-full px-3 py-2 text-sm"
+                placeholder="Nova Design Studio LLC"
+                className="input-field w-full px-3 py-2"
               />
             </div>
-          </div>
+            <div className="flex items-end sm:col-span-3">
+              <button
+                type="submit"
+                disabled={regBusy || !newHandle.trim() || !newDisplay.trim()}
+                className="btn-ink w-full py-2 text-xs cursor-pointer"
+              >
+                {regBusy ? "Saving..." : "Approve Vendor"}
+              </button>
+            </div>
+          </form>
+        )}
 
-          <button
-            type="submit"
-            disabled={regBusy || !newHandle.trim() || !newDisplay.trim()}
-            className="aegis-btn-primary mt-4 w-full rounded-xl py-2.5 text-sm cursor-pointer"
+        <div className="overflow-x-auto">
+          <table className="ledger-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Business Name</th>
+                <th>Trust Status</th>
+                <th className="text-right">Shareable Payment Link</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.payees.map((p) => (
+                <tr key={p.handle}>
+                  <td className="font-mono font-semibold">@{p.handle}</td>
+                  <td>
+                    <div className="font-medium">{p.displayName}</div>
+                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Private one-time accounts enabled
+                    </div>
+                  </td>
+                  <td>
+                    {p.verified ? (
+                      <span className="pill-ok">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: "var(--status-ok-dot)" }}
+                        />
+                        Approved
+                      </span>
+                    ) : (
+                      <span className="pill-warn">Unverified</span>
+                    )}
+                  </td>
+                  <td className="text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        onClick={() => copyPayLink(p.handle)}
+                        className="btn-outline inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+                      >
+                        {copiedHandle === p.handle ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        Copy Link
+                      </button>
+                      <button
+                        onClick={() => setQrPayee(qrPayee?.handle === p.handle ? null : p)}
+                        className="btn-outline inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
+                        title="Show QR code"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                      </button>
+                      <Link
+                        href={`/pay/${p.handle}`}
+                        className="btn-outline inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                      >
+                        Open <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {qrPayee && (
+          <div
+            className="flex flex-col items-center gap-4 border-t p-5 sm:flex-row"
+            style={{
+              borderColor: "var(--border-hairline)",
+              backgroundColor: "var(--bg-subtle)",
+            }}
           >
-            {regBusy ? "Generating Stealth Keys..." : "Register + Generate Stealth Keys"}
-          </button>
-        </form>
+            <div className="rounded-lg border bg-white p-2.5" style={{ borderColor: "var(--border-hairline)" }}>
+              <QRCodeSVG
+                value={
+                  typeof window !== "undefined"
+                    ? `${window.location.origin}/pay/${qrPayee.handle}`
+                    : `https://aegispay.io/pay/${qrPayee.handle}`
+                }
+                size={92}
+              />
+            </div>
+            <div className="text-xs">
+              <p className="font-semibold">{qrPayee.displayName}</p>
+              <p className="mt-0.5 font-mono" style={{ color: "var(--text-secondary)" }}>
+                /pay/{qrPayee.handle}
+              </p>
+              <p className="mt-1" style={{ color: "var(--text-muted)" }}>
+                Anyone paying this link sends funds to a private one-time account so your main balance stays hidden.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Bottom Grid: Private Stealth Inbox + Read-Only Auditor View Key Mode */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Freelancer / Vendor Private Stealth Inbox */}
-        <div className="aegis-card p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      {/* Bottom Split: Incoming Private Payments & Accountant Access */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="aegis-surface overflow-hidden lg:col-span-7">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4"
+            style={{ borderColor: "var(--border-hairline)" }}
+          >
             <div>
-              <h3 className="flex items-center gap-2 text-base font-extrabold">
-                <Lock className="h-4 w-4" />
-                Private Stealth Inbox (Receiver Side)
-              </h3>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Scan hidden lockers & claim privately via Rust Operator (0% fee, zero gas needed!).
+              <h3 className="font-display text-sm font-bold">Incoming Private Payments</h3>
+              <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                Withdraw received payments to your main wallet with $0 network fees.
               </p>
             </div>
             <select
               value={selectedPayeeHandle}
-              onChange={(e) => setSelectedPayeeHandle(e.target.value)}
-              className="aegis-input px-3 py-1.5 text-xs font-bold"
+              onChange={(e) => {
+                setSelectedPayeeHandle(e.target.value);
+                setScanMatches(null);
+              }}
+              className="input-field px-2.5 py-1.5 font-mono text-xs"
             >
               {state.payees.map((p) => (
                 <option key={p.handle} value={p.handle}>
@@ -316,138 +387,132 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
             </select>
           </div>
 
-          <div className="mb-4 space-y-2">
-            <label className="block text-xs font-bold">Sweep Destination Address (Your Bank / Exchange / Wallet)</label>
+          <div className="border-b p-4" style={{ borderColor: "var(--border-hairline)" }}>
+            <label className="mb-1 block text-xs font-semibold">Withdraw to Wallet Address</label>
             <div className="flex gap-2">
               <input
                 value={claimDest}
                 onChange={(e) => setClaimDest(e.target.value)}
-                className="aegis-input flex-1 px-3 py-2 font-mono text-xs"
+                className="input-field flex-1 px-3 py-1.5 font-mono text-xs"
               />
               <button
                 onClick={() => handleScan(false)}
                 disabled={scanBusy}
-                className="aegis-btn-primary shrink-0 rounded-xl px-4 py-2 text-xs cursor-pointer"
+                className="btn-outline shrink-0 px-3 py-1.5 text-xs cursor-pointer"
               >
-                {scanBusy ? "Scanning..." : "Scan Lockers"}
+                {scanBusy ? "Checking..." : "Refresh Inbox"}
               </button>
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            {(scanMatches ?? state.announcements.filter((a) => a.payeeHandle === selectedPayeeHandle).map((a) => ({
-              announcement: a,
-              sharedSecretHash: "Click 'Scan Lockers' to derive ECDH proof",
-              auditorReadableOnly: true,
-            }))).length === 0 ? (
-              <div
-                className="rounded-xl border border-dashed p-6 text-center text-xs"
-                style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-              >
-                No stealth payments yet for @{selectedPayeeHandle}. Run Scenario 1 in the AI Copilot tab to watch a private payment arrive here!
-              </div>
-            ) : (
-              (scanMatches ?? state.announcements.filter((a) => a.payeeHandle === selectedPayeeHandle).map((a) => ({
-                announcement: a,
-                sharedSecretHash: "",
-                auditorReadableOnly: true,
-              }))).map(({ announcement }) => (
-                <div
-                  key={announcement.id}
-                  className="flex flex-col justify-between gap-2 rounded-xl border p-3.5 sm:flex-row sm:items-center"
-                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-black">{announcement.amountTusd8} tUSD8</span>
-                      <span
-                        className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                        style={{
-                          backgroundColor: announcement.claimed ? "var(--success-bg)" : "#e5ff00",
-                          color: announcement.claimed ? "var(--success-text)" : "#09090b",
-                        }}
-                      >
-                        {announcement.claimed ? "CLAIMED PRIVATELY" : "UNCLAIMED LOCKER"}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      1-Time Locker: {shortAddr(announcement.stealthAddress)}
-                    </p>
-                  </div>
-
-                  {!announcement.claimed && (
-                    <button
-                      onClick={() => handleClaim(announcement.id)}
-                      disabled={claimBusyId === announcement.id}
-                      className="aegis-btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs cursor-pointer"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      {claimBusyId === announcement.id ? "Relaying..." : "Claim Gasless"}
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
+          {displayedLockers.length === 0 ? (
+            <div className="p-8 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+              No incoming payments for <code className="font-mono">@{selectedPayeeHandle}</code> yet. Send a payment or run a sample bill in Auto-Pay to test.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Amount</th>
+                    <th>Private Account</th>
+                    <th>Status</th>
+                    <th className="text-right">Withdraw</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedLockers.map(({ announcement }) => (
+                    <tr key={announcement.id}>
+                      <td className="tabular-nums font-mono font-bold">
+                        ${announcement.amountTusd8}
+                      </td>
+                      <td className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                        {shortAddr(announcement.stealthAddress)}
+                      </td>
+                      <td>
+                        {announcement.claimed ? (
+                          <span className="pill-ok">Withdrawn</span>
+                        ) : (
+                          <span className="pill-warn">Ready to Withdraw</span>
+                        )}
+                      </td>
+                      <td className="text-right">
+                        {announcement.claimed ? (
+                          <a
+                            href={announcement.explorerUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs underline"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Receipt <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : (
+                          <button
+                            onClick={() => handleClaim(announcement.id)}
+                            disabled={claimBusyId === announcement.id}
+                            className="btn-ink px-3 py-1.5 text-xs cursor-pointer"
+                          >
+                            {claimBusyId === announcement.id ? "Withdrawing..." : "Withdraw ($0 Fee)"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
-        {/* Read-Only Auditor View Key Mode (Compliant Privacy!) */}
-        <div className="aegis-card p-5">
-          <div className="mb-3 flex items-center justify-between">
+        {/* Accountant Read-Only Access */}
+        <div className="aegis-surface p-5 lg:col-span-5">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="flex items-center gap-2 text-base font-extrabold">
-                <Eye className="h-4 w-4" />
-                Read-Only Auditor View Key Mode
-              </h3>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Compliant Privacy: accountants & auditors verify private income with ZERO spending power.
+              <h3 className="font-display text-sm font-bold">Accountant Read-Only Access</h3>
+              <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                Let your accountant verify incoming payments for taxes without being able to move money.
               </p>
             </div>
             <button
               onClick={loadDemoAuditorKeys}
-              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold cursor-pointer"
-              style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+              className="btn-outline shrink-0 px-2.5 py-1 text-xs cursor-pointer"
             >
-              <KeyRound className="h-3.5 w-3.5" /> Load @{selectedPayeeHandle} View Key
+              Fill Sample Pass
             </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="mt-4 space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-bold">Viewing Private Key (Read-Only — Cannot Spend!)</label>
+              <label className="mb-1 block text-xs font-semibold">Read-Only View Pass</label>
               <input
                 value={auditorViewKey}
                 onChange={(e) => setAuditorViewKey(e.target.value)}
-                placeholder="0x... (Viewing key shared with CPA/auditor)"
-                className="aegis-input w-full px-3 py-2 font-mono text-xs"
+                placeholder="Paste read-only view pass..."
+                className="input-field w-full px-3 py-1.5 font-mono text-xs"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold">Payee Public Spending Key (33-byte Compressed)</label>
+              <label className="mb-1 block text-xs font-semibold">Vendor Account ID</label>
               <input
                 value={auditorSpendPub}
                 onChange={(e) => setAuditorSpendPub(e.target.value)}
-                placeholder="0x02... or 0x03..."
-                className="aegis-input w-full px-3 py-2 font-mono text-xs"
+                placeholder="Paste vendor account ID..."
+                className="input-field w-full px-3 py-1.5 font-mono text-xs"
               />
             </div>
 
             <button
               onClick={() => handleScan(true)}
               disabled={scanBusy || !auditorViewKey.trim() || !auditorSpendPub.trim()}
-              className="aegis-btn-primary w-full rounded-xl py-2.5 text-xs cursor-pointer"
+              className="btn-ink w-full py-2 text-xs cursor-pointer"
             >
-              {scanBusy ? "Running ECDH secp256k1 Scan..." : "Verify Private Payments (Read-Only Audit)"}
+              {scanBusy ? "Checking..." : "Verify Payments (Read-Only)"}
             </button>
 
-            <div
-              className="rounded-xl border p-3 text-xs"
-              style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-            >
-              <p className="font-bold">Why Enterprises & Regulators Love This:</p>
-              <p className="mt-1" style={{ color: "var(--text-muted)" }}>
-                Unlike mixers (which pool funds with hackers and get CEX accounts frozen), AegisPay keeps every transfer clean & unmixed. Sharing this View Key lets your CPA mathematically decrypt your entire payment history while keeping your spending key 100% locked.
-              </p>
+            <div className="aegis-well p-3 text-xs leading-relaxed" style={{ color: "var(--text-muted)" }}>
+              <strong style={{ color: "var(--text-primary)" }}>Built for clean taxes:</strong>{" "}
+              Your funds are never mixed with strangers&apos; money. Sharing this View Pass proves every payment you received while keeping your funds 100% under your control.
             </div>
           </div>
         </div>

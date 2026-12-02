@@ -31,7 +31,12 @@ contract StealthAnnouncer {
         bytes calldata metadata
     ) external {
         if (stealthAddress == address(0)) revert ZeroStealthAddress();
-        if (ephemeralPubKey.length != 33) revert InvalidEphemeralPubKey();
+        if (
+            ephemeralPubKey.length != 33 ||
+            (uint8(ephemeralPubKey[0]) != 0x02 && uint8(ephemeralPubKey[0]) != 0x03)
+        ) {
+            revert InvalidEphemeralPubKey();
+        }
 
         unchecked {
             announcementCount += 1;

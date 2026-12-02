@@ -1,6 +1,47 @@
 export const ENGINE_URL =
   process.env.NEXT_PUBLIC_ENGINE_URL || "http://127.0.0.1:8402";
 
+export function resolveEngineBaseUrl(): string {
+  if (process.env.NEXT_PUBLIC_ENGINE_URL) {
+    return process.env.NEXT_PUBLIC_ENGINE_URL;
+  }
+  if (typeof window !== "undefined") {
+    const h = window.location.hostname;
+    if (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h.startsWith("192.168.") ||
+      h.startsWith("10.") ||
+      h.startsWith("100.")
+    ) {
+      return "";
+    }
+  }
+  return "http://127.0.0.1:8402";
+}
+
+export function humanizeCopy(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/SECURITY INTERCEPT \(([^)]+)\):/gi, "Blocked safely:")
+    .replace(/PromptInjectionQuarantined/g, "suspicious hidden instructions")
+    .replace(/UnverifiedPayee/g, "unapproved vendor")
+    .replace(/SessionRevoked/g, "auto-pay is paused")
+    .replace(/ExceedsPerTxLimit/g, "above per-bill limit")
+    .replace(/ExceedsTotalSessionBudget/g, "above daily allowance")
+    .replace(/non-custodial ERC-5564 stealth meta-address/gi, "private receiving account")
+    .replace(/ERC-5564 stealth/gi, "private one-time")
+    .replace(/one-time stealth locker/gi, "private one-time account")
+    .replace(/stealth locker/gi, "private account")
+    .replace(/stealth address/gi, "private one-time account")
+    .replace(/via x402/gi, "automatically")
+    .replace(/x402/gi, "Auto-Pay")
+    .replace(/EIP-712/gi, "spending rule")
+    .replace(/PolicyVault/gi, "Smart Vault")
+    .replace(/Confirmation of Payee/gi, "Approved Vendor check")
+    .replace(/\btUSD8\b/g, "USD");
+}
+
 export interface SessionState {
   signer: string;
   perTxLimitDisplay: string;
@@ -13,6 +54,14 @@ export interface SessionState {
   revoked: boolean;
 }
 
+export interface StealthKeyBundle {
+  spendingPrivKey: string;
+  spendingPubKey: string;
+  viewingPrivKey: string;
+  viewingPubKey: string;
+  spendingAddress: string;
+}
+
 export interface PayeeRecord {
   handle: string;
   handleHash: string;
@@ -22,6 +71,7 @@ export interface PayeeRecord {
   viewingPubKey: string;
   verified: boolean;
   active: boolean;
+  isSandboxDemo: boolean;
   demoViewingPrivKey?: string;
   demoSpendingPrivKey?: string;
 }
@@ -35,6 +85,8 @@ export interface StealthAnnouncement {
   invoiceRef: string;
   payeeHandle: string;
   txHash: string;
+  isLiveTx: boolean;
+  explorerUrl: string;
   timestamp: number;
   claimed: boolean;
 }
@@ -52,6 +104,8 @@ export interface QueuedItem {
   status: "PENDING" | "APPROVED" | "REJECTED";
   createdAt: number;
   txHash?: string;
+  isLiveTx?: boolean;
+  explorerUrl?: string;
 }
 
 export interface AuditEntry {
@@ -64,13 +118,18 @@ export interface AuditEntry {
   payeeHandle: string;
   amountDisplay: string;
   txHash?: string;
+  isLiveTx?: boolean;
   explorerUrl?: string;
+  explorerLabel?: string;
 }
 
 export interface EngineState {
   chainId: number;
   tusd8Address: string;
   policyVaultAddress: string;
+  payeeRegistryAddress?: string;
+  stealthAnnouncerAddress?: string;
+  liveChainMode?: boolean;
   aiMode?: string;
   vaultBalanceUnits: string;
   vaultBalanceDisplay: string;
@@ -79,6 +138,20 @@ export interface EngineState {
   announcements: StealthAnnouncement[];
   queue: QueuedItem[];
   auditLog: AuditEntry[];
+}
+
+export interface LiveChainTelemetry {
+  chainId: number;
+  rpcReachable: boolean;
+  blockNumber: number | null;
+  onChainVaultBalanceUnits: string | null;
+  onChainVaultBalanceDisplay: string | null;
+  onChainPayeeCount: number | null;
+  onChainAnnouncementCount: number | null;
+  liveBroadcasterArmed: boolean;
+  policyVaultExplorerUrl: string;
+  payeeRegistryExplorerUrl: string;
+  stealthAnnouncerExplorerUrl: string;
 }
 
 export interface DemoPreset {
@@ -102,6 +175,7 @@ export interface X402Trace {
     scheme: string;
     network: string;
     txHash: string;
+    isLiveOnChain?: boolean;
     explorerUrl: string;
     recipientStealthAddress: string;
     amountDisplay: string;
@@ -136,8 +210,35 @@ export interface ScannedStealthMatch {
   auditorReadableOnly: boolean;
 }
 
+const LOCAL_STEALTH_VAULT_KEY = "aegispay-local-stealth-keys-v1";
+
+export function saveLocalStealthKeys(handle: string, bundle: StealthKeyBundle): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_STEALTH_VAULT_KEY);
+    const map: Record<string, StealthKeyBundle> = raw ? JSON.parse(raw) : {};
+    map[handle.toLowerCase()] = bundle;
+    window.localStorage.setItem(LOCAL_STEALTH_VAULT_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors in private browsing
+  }
+}
+
+export function getLocalStealthKeys(handle: string): StealthKeyBundle | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_STEALTH_VAULT_KEY);
+    if (!raw) return null;
+    const map: Record<string, StealthKeyBundle> = JSON.parse(raw);
+    return map[handle.toLowerCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${ENGINE_URL}${path}`, {
+  const base = resolveEngineBaseUrl();
+  const res = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -147,14 +248,38 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || data.message || `Request failed (${res.status})`);
+    throw new Error(humanizeCopy(data.error || data.message || `Request failed (${res.status})`));
   }
   return data as T;
 }
 
 export const api = {
-  getState: () => apiJson<EngineState>("/api/state"),
-  getPresets: () => apiJson<DemoPreset[]>("/api/demo/presets"),
+  getState: async (): Promise<EngineState> => {
+    const st = await apiJson<EngineState>("/api/state");
+    return {
+      ...st,
+      queue: st.queue.map((q) => ({
+        ...q,
+        reason: humanizeCopy(q.reason),
+        memo: humanizeCopy(q.memo),
+      })),
+      auditLog: st.auditLog.map((e) => ({
+        ...e,
+        title: humanizeCopy(e.title),
+        detail: humanizeCopy(e.detail),
+        amountDisplay: humanizeCopy(e.amountDisplay),
+      })),
+    };
+  },
+  getLiveTelemetry: () => apiJson<LiveChainTelemetry>("/api/chain/live"),
+  getPresets: async (): Promise<DemoPreset[]> => {
+    const list = await apiJson<DemoPreset[]>("/api/demo/presets");
+    return list.map((p) => ({
+      ...p,
+      label: humanizeCopy(p.label),
+      description: humanizeCopy(p.description),
+    }));
+  },
   updatePolicy: (body: {
     perTxLimit: string;
     totalLimit: string;
@@ -162,11 +287,14 @@ export const api = {
     requireVerifiedPayee: boolean;
   }) => apiJson<{ ok: boolean }>("/api/policy/update", { method: "POST", body: JSON.stringify(body) }),
   triggerKillSwitch: () =>
-    apiJson<{ revoked: boolean; txHash: string }>("/api/policy/kill-switch", { method: "POST" }),
+    apiJson<{ revoked: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
+      "/api/policy/kill-switch",
+      { method: "POST" }
+    ),
   resetSession: () =>
     apiJson<{ active: boolean }>("/api/policy/reset-session", { method: "POST" }),
-  sendPrivately: (body: { payeeHandle: string; amountTusd8: string; memo?: string }) =>
-    apiJson<{
+  sendPrivately: async (body: { payeeHandle: string; amountTusd8: string; memo?: string }) => {
+    const r = await apiJson<{
       sent: boolean;
       payeeHandle: string;
       payeeDisplayName: string;
@@ -174,19 +302,30 @@ export const api = {
       stealthAddress: string;
       feeDisplay: string;
       txHash: string;
+      isLiveTx: boolean;
       explorerUrl: string;
-    }>("/api/send/private", { method: "POST", body: JSON.stringify(body) }),
-  processInvoice: (invoiceText: string) =>
-    apiJson<CopilotResult>("/api/copilot/process", {
+    }>("/api/send/private", { method: "POST", body: JSON.stringify(body) });
+    return { ...r, amountDisplay: humanizeCopy(r.amountDisplay) };
+  },
+  processInvoice: async (invoiceText: string): Promise<CopilotResult> => {
+    const r = await apiJson<CopilotResult>("/api/copilot/process", {
       method: "POST",
       body: JSON.stringify({ invoiceText }),
-    }),
+    });
+    return {
+      ...r,
+      summary: humanizeCopy(r.summary),
+    };
+  },
   approveQueued: (id: number) =>
-    apiJson<{ approved: boolean; txHash: string }>(`/api/queue/${id}/approve`, { method: "POST" }),
+    apiJson<{ approved: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
+      `/api/queue/${id}/approve`,
+      { method: "POST" }
+    ),
   rejectQueued: (id: number) =>
     apiJson<{ rejected: boolean }>(`/api/queue/${id}/reject`, { method: "POST" }),
   registerPayee: (handle: string, displayName: string) =>
-    apiJson<{ payee: PayeeRecord }>("/api/payees/register", {
+    apiJson<{ payee: PayeeRecord; stealthKeys?: StealthKeyBundle }>("/api/payees/register", {
       method: "POST",
       body: JSON.stringify({ handle, displayName, autoVerify: true }),
     }),
@@ -201,8 +340,9 @@ export const api = {
   claimStealthPrivately: (body: {
     announcementId: string;
     destinationAddress: string;
-    spendingPrivKey: string;
-    viewingPrivKey: string;
+    spendingPrivKey?: string;
+    viewingPrivKey?: string;
+    claimSignature?: string;
   }) =>
     apiJson<{
       claimed: boolean;
@@ -212,6 +352,7 @@ export const api = {
       operatorFeeTusd8: string;
       gasSponsoredByOperator: boolean;
       txHash: string;
+      isLiveTx: boolean;
       explorerUrl: string;
     }>("/api/relayer/claim", { method: "POST", body: JSON.stringify(body) }),
 };

@@ -1,39 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 310" fill="none">
-  <rect width="920" height="310" rx="20" fill="#0d0d12" stroke="#272730" stroke-width="2"/>
-  <text x="28" y="34" fill="#e5ff00" font-family="Inter,sans-serif" font-size="13" font-weight="800" letter-spacing="1">TAB 1: AI INVOICE COPILOT + LIVE X402 PROTOCOL</text>
+  <rect width="920" height="310" rx="8" fill="#faf8f3" stroke="#e5dfd3" stroke-width="2"/>
+  <text x="28" y="34" fill="#141413" font-family="Inter,sans-serif" font-size="13" font-weight="800" letter-spacing="1">TAB 1: AI INVOICE COPILOT + LIVE X402 PROTOCOL</text>
 
   <!-- Left: 3 Scenario Buttons -->
-  <rect x="28" y="54" width="380" height="68" rx="12" fill="#16161d" stroke="#2e2e3a" stroke-width="1.5"/>
-  <text x="44" y="80" fill="#ffffff" font-family="Inter,sans-serif" font-size="13" font-weight="800">1. Routine Cloud Bill (35 tUSD8)</text>
-  <rect x="275" y="64" width="120" height="22" rx="6" fill="#e5ff00"/>
-  <text x="286" y="79" fill="#09090b" font-family="Inter,sans-serif" font-size="10" font-weight="900">AUTO-PAY + STEALTH</text>
-  <text x="44" y="103" fill="#9ca3af" font-family="Inter,sans-serif" font-size="11">Under $50 cap &amp; verified -&gt; Paid automatically</text>
+  <rect x="28" y="54" width="380" height="68" rx="6" fill="#ffffff" stroke="#e5dfd3" stroke-width="1.5"/>
+  <text x="44" y="80" fill="#141413" font-family="Inter,sans-serif" font-size="13" font-weight="800">1. Routine Cloud Bill (35 tUSD8)</text>
+  <rect x="275" y="64" width="120" height="22" rx="6" fill="#141413"/>
+  <text x="286" y="79" fill="#ffffff" font-family="Inter,sans-serif" font-size="10" font-weight="900">AUTO-PAY + STEALTH</text>
+  <text x="44" y="103" fill="#6b7280" font-family="Inter,sans-serif" font-size="11">Under $50 cap &amp; verified -&gt; Paid automatically</text>
 
-  <rect x="28" y="134" width="380" height="68" rx="12" fill="#16161d" stroke="#2e2e3a" stroke-width="1.5"/>
-  <text x="44" y="160" fill="#ffffff" font-family="Inter,sans-serif" font-size="13" font-weight="800">2. High-Value Design Bill (120 tUSD8)</text>
-  <rect x="286" y="144" width="109" height="22" rx="6" fill="#e5ff00"/>
-  <text x="296" y="159" fill="#09090b" font-family="Inter,sans-serif" font-size="10" font-weight="900">APPROVAL QUEUE</text>
-  <text x="44" y="183" fill="#9ca3af" font-family="Inter,sans-serif" font-size="11">Over $50 cap -&gt; Paused for your 1-click approval</text>
+  <rect x="28" y="134" width="380" height="68" rx="6" fill="#ffffff" stroke="#e5dfd3" stroke-width="1.5"/>
+  <text x="44" y="160" fill="#141413" font-family="Inter,sans-serif" font-size="13" font-weight="800">2. High-Value Design Bill (120 tUSD8)</text>
+  <rect x="286" y="144" width="109" height="22" rx="6" fill="#141413"/>
+  <text x="296" y="159" fill="#ffffff" font-family="Inter,sans-serif" font-size="10" font-weight="900">APPROVAL QUEUE</text>
+  <text x="44" y="183" fill="#6b7280" font-family="Inter,sans-serif" font-size="11">Over $50 cap -&gt; Paused for your 1-click approval</text>
 
-  <rect x="28" y="214" width="380" height="68" rx="12" fill="#3b0a17" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="44" y="240" fill="#fda4af" font-family="Inter,sans-serif" font-size="13" font-weight="800">3. Prompt-Injection Attack (500 tUSD8)</text>
-  <rect x="286" y="224" width="109" height="22" rx="6" fill="#e11d48"/>
-  <text x="295" y="239" fill="#ffffff" font-family="Inter,sans-serif" font-size="10" font-weight="900">BLOCKED ON-CHAIN</text>
-  <text x="44" y="263" fill="#fecdd3" font-family="Inter,sans-serif" font-size="11">Hidden hacker text -&gt; Stopped by Vault + Kill Switch</text>
+  <rect x="28" y="214" width="380" height="68" rx="6" fill="#fef3f2" stroke="#fecdca" stroke-width="1.5"/>
+  <text x="44" y="240" fill="#b42318" font-family="Inter,sans-serif" font-size="13" font-weight="800">3. Prompt-Injection Attack (500 tUSD8)</text>
+  <rect x="286" y="224" width="109" height="22" rx="6" fill="#fecdca"/>
+  <text x="295" y="239" fill="#141413" font-family="Inter,sans-serif" font-size="10" font-weight="900">BLOCKED ON-CHAIN</text>
+  <text x="44" y="263" fill="#b42318" font-family="Inter,sans-serif" font-size="11">Hidden hacker text -&gt; Stopped by Vault + Kill Switch</text>
 
   <!-- Right: x402 Protocol Trace -->
-  <rect x="434" y="54" width="458" height="228" rx="14" fill="#15151c" stroke="#2e2e3a" stroke-width="1.5"/>
-  <text x="454" y="82" fill="#ffffff" font-family="Inter,sans-serif" font-size="13" font-weight="800">What Happens Under the Hood (x402 Protocol)</text>
+  <rect x="434" y="54" width="458" height="228" rx="8" fill="#ffffff" stroke="#e5dfd3" stroke-width="1.5"/>
+  <text x="454" y="82" fill="#141413" font-family="Inter,sans-serif" font-size="13" font-weight="800">What Happens Under the Hood (x402 Protocol)</text>
 
-  <rect x="454" y="98" width="418" height="46" rx="10" fill="#1d1d26" stroke="#323240"/>
-  <text x="468" y="118" fill="#e5ff00" font-family="monospace" font-size="11.5" font-weight="800">STEP 1: HTTP 402 Payment Required</text>
-  <text x="468" y="135" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="11">Vendor server sends digital price tag (35 tUSD8)</text>
+  <rect x="454" y="98" width="418" height="46" rx="6" fill="#f3efe6" stroke="#d1d5db"/>
+  <text x="468" y="118" fill="#141413" font-family="monospace" font-size="11.5" font-weight="800">STEP 1: HTTP 402 Payment Required</text>
+  <text x="468" y="135" fill="#3d3a34" font-family="Inter,sans-serif" font-size="11">Vendor server sends digital price tag (35 tUSD8)</text>
 
-  <rect x="454" y="156" width="418" height="46" rx="10" fill="#1d1d26" stroke="#323240"/>
-  <text x="468" y="176" fill="#ffffff" font-family="monospace" font-size="11.5" font-weight="800">STEP 2: EIP-712 Signed X-PAYMENT Header</text>
-  <text x="468" y="193" fill="#b4b4c0" font-family="Inter,sans-serif" font-size="11">AI signs permission with temporary key + 1-time nonce</text>
+  <rect x="454" y="156" width="418" height="46" rx="6" fill="#f3efe6" stroke="#d1d5db"/>
+  <text x="468" y="176" fill="#141413" font-family="monospace" font-size="11.5" font-weight="800">STEP 2: EIP-712 Signed X-PAYMENT Header</text>
+  <text x="468" y="193" fill="#3d3a34" font-family="Inter,sans-serif" font-size="11">AI signs permission with temporary key + 1-time nonce</text>
 
-  <rect x="454" y="214" width="418" height="48" rx="10" fill="#052e16" stroke="#16a34a"/>
-  <text x="468" y="234" fill="#6ee7b7" font-family="monospace" font-size="11.5" font-weight="800">STEP 3: 200 OK (Settled) OR 403 (Blocked!)</text>
-  <text x="468" y="251" fill="#a7f3d0" font-family="Inter,sans-serif" font-size="11">PolicyVault checks rules -&gt; sends tUSD8 to Stealth Locker</text>
+  <rect x="454" y="214" width="418" height="48" rx="6" fill="#ecfdf3" stroke="#abefc6"/>
+  <text x="468" y="234" fill="#067647" font-family="monospace" font-size="11.5" font-weight="800">STEP 3: 200 OK (Settled) OR 403 (Blocked!)</text>
+  <text x="468" y="251" fill="#067647" font-family="Inter,sans-serif" font-size="11">PolicyVault checks rules -&gt; sends tUSD8 to Stealth Locker</text>
 </svg>

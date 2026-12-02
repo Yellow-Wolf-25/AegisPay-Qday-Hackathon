@@ -62,6 +62,8 @@ pub struct StealthAnnouncementRecord {
     pub invoice_ref: String,
     pub payee_handle: String,
     pub tx_hash: String,
+    pub is_live_tx: bool,
+    pub explorer_url: String,
     pub timestamp: u64,
     pub claimed: bool,
 }
@@ -325,6 +327,8 @@ mod tests {
             invoice_ref: inv_ref,
             payee_handle: "acme-cloud".into(),
             tx_hash: "0xdeadbeef".into(),
+            is_live_tx: false,
+            explorer_url: "https://explorer-test.qday.info/address/0x67fCdEc4031f85181ef61486a307CE4a17D1f9ff".into(),
             timestamp: 1_700_000_000,
             claimed: false,
         };

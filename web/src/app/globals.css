@@ -1,99 +1,397 @@
 @import "tailwindcss";
 
 :root {
-  /* Light Mode: Solar Yellow + Jet Black */
-  --bg-page: #f6f4c8;
-  --bg-surface: #fffef0;
-  --bg-elevated: #edea9e;
-  --bg-accent: #e5ff00;
-  --bg-accent-hover: #d4ec00;
-  --text-primary: #09090b;
-  --text-secondary: #323228;
-  --text-muted: #585848;
-  --text-on-accent: #09090b;
-  --border-subtle: #18181b;
-  --border-muted: rgba(9, 9, 11, 0.18);
-  --danger-bg: #ffe4e6;
-  --danger-text: #be123c;
-  --danger-border: #e11d48;
-  --success-bg: #dcfce7;
-  --success-text: #166534;
-  --success-border: #16a34a;
-  --warn-bg: #fef3c7;
-  --warn-text: #92400e;
-  --warn-border: #d97706;
+  --font-display: "Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Refined Warm Parchment, Matte Espresso-Jet & Brushed Sovereign Gold (Zero Neon) */
+  --bg-canvas: #faf8f3;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3efe6;
+  --bg-hover: #eae4d7;
+
+  /* Matte Warm Jet Ink */
+  --text-primary: #141413;
+  --text-secondary: #3d3a34;
+  --text-muted: #6e695f;
+  --text-faint: #9c9588;
+
+  --border-hairline: #e5dfd3;
+  --border-strong: #d4cbb8;
+  --grid-guide: rgba(20, 20, 19, 0.048);
+
+  /* Primary Action (Matte Jet Ink) & Brushed Sovereign Gold Accent */
+  --btn-primary-bg: #141413;
+  --btn-primary-hover: #292724;
+  --btn-primary-text: #faf8f3;
+
+  /* Text-safe Deep Bronze-Gold for labels/links + Warm Brushed Gold for fills */
+  --accent: #9a6700;
+  --accent-fill: #e5b84b;
+  --accent-fill-hover: #d8a938;
+  --accent-fill-ink: #141413;
+  --accent-soft: #fcf5e3;
+  --accent-border: #ead298;
+
+  /* Matte Warm Obsidian Rail & Console (Matching Vercel's dark DNA without neon) */
+  --rail-bg: #111110;
+  --rail-surface: #1a1917;
+  --rail-border: rgba(250, 248, 243, 0.1);
+  --rail-text: #faf8f3;
+  --rail-muted: #a8a296;
+
+  /* Semantic Status Tokens (Muted Forest, Warm Ochre, Brick Crimson) */
+  --status-ok-bg: #eef8f2;
+  --status-ok-text: #166534;
+  --status-ok-border: #bbf7d0;
+  --status-ok-dot: #16a34a;
+
+  --status-warn-bg: #fef7e6;
+  --status-warn-text: #92400e;
+  --status-warn-border: #fde68a;
+  --status-warn-dot: #d97706;
+
+  --status-err-bg: #fef2f2;
+  --status-err-text: #991b1b;
+  --status-err-border: #fecaca;
+  --status-err-dot: #dc2626;
+
+  --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.04), 0 4px 12px -2px rgba(20, 20, 19, 0.04);
+  --shadow-elevated: 0 20px 48px -12px rgba(20, 20, 19, 0.12), 0 4px 16px -2px rgba(20, 20, 19, 0.06);
 }
 
 .dark {
-  /* Dark Mode: Matte Pitch Black + Electric Neon Yellow */
-  --bg-page: #070709;
-  --bg-surface: #111115;
-  --bg-elevated: #1a1a21;
-  --bg-accent: #e5ff00;
-  --bg-accent-hover: #f0ff52;
-  --text-primary: #fafafa;
-  --text-secondary: #d4d4d8;
-  --text-muted: #8b8b96;
-  --text-on-accent: #070709;
-  --border-subtle: #272730;
-  --border-muted: rgba(229, 255, 0, 0.16);
-  --danger-bg: rgba(244, 63, 94, 0.14);
-  --danger-text: #fda4af;
-  --danger-border: rgba(244, 63, 94, 0.55);
-  --success-bg: rgba(16, 185, 129, 0.14);
-  --success-text: #6ee7b7;
-  --success-border: rgba(16, 185, 129, 0.45);
-  --warn-bg: rgba(245, 158, 11, 0.15);
-  --warn-text: #fcd34d;
-  --warn-border: rgba(245, 158, 11, 0.45);
+  /* Matte Warm Obsidian + Brushed Champagne Gold (Zero Neon Glow) */
+  --bg-canvas: #0b0b0a;
+  --bg-surface: #141412;
+  --bg-subtle: #1c1b18;
+  --bg-hover: #262420;
+
+  --text-primary: #faf8f3;
+  --text-secondary: #d6d1c7;
+  --text-muted: #969084;
+  --text-faint: #69645b;
+
+  --border-hairline: #272521;
+  --border-strong: #38352f;
+  --grid-guide: rgba(250, 248, 243, 0.04);
+
+  --btn-primary-bg: #e5b84b;
+  --btn-primary-hover: #ecc462;
+  --btn-primary-text: #141413;
+
+  --accent: #e5b84b;
+  --accent-fill: #e5b84b;
+  --accent-fill-hover: #ecc462;
+  --accent-fill-ink: #141413;
+  --accent-soft: rgba(229, 184, 75, 0.13);
+  --accent-border: rgba(229, 184, 75, 0.3);
+
+  --rail-bg: #080807;
+  --rail-surface: #121210;
+  --rail-border: rgba(250, 248, 243, 0.09);
+  --rail-text: #faf8f3;
+  --rail-muted: #969084;
+
+  --status-ok-bg: rgba(22, 163, 74, 0.14);
+  --status-ok-text: #86efac;
+  --status-ok-border: rgba(22, 163, 74, 0.3);
+  --status-ok-dot: #22c55e;
+
+  --status-warn-bg: rgba(217, 119, 6, 0.15);
+  --status-warn-text: #fcd34d;
+  --status-warn-border: rgba(217, 119, 6, 0.32);
+  --status-warn-dot: #f59e0b;
+
+  --status-err-bg: rgba(220, 38, 38, 0.14);
+  --status-err-text: #fca5a5;
+  --status-err-border: rgba(220, 38, 38, 0.32);
+  --status-err-dot: #ef4444;
+
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-elevated: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  code,
+  pre {
+    font-family: var(--font-mono);
+  }
 }
 
-body {
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  transition: background-color 0.2s ease, color 0.2s ease;
-  margin: 0;
-}
+@layer components {
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.03em;
+  }
 
-.aegis-card {
-  background-color: var(--bg-surface);
-  border: 1.5px solid var(--border-subtle);
-  border-radius: 16px;
-}
+  .font-serif-editorial {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
 
-.aegis-btn-primary {
-  background-color: var(--bg-accent);
-  color: var(--text-on-accent);
-  font-weight: 700;
-  border: 1.5px solid #09090b;
-  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
-}
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
 
-.aegis-btn-primary:hover:not(:disabled) {
-  background-color: var(--bg-accent-hover);
-  box-shadow: 0 0 24px rgba(229, 255, 0, 0.28);
-  transform: translateY(-1px);
-}
+  /* Subtle Warm Champagne Wash + Architectural Grid Lines */
+  .stripe-hero-canvas {
+    background-color: var(--bg-surface);
+    background-image:
+      radial-gradient(900px 420px at 82% 8%, rgba(229, 184, 75, 0.11), transparent 65%),
+      radial-gradient(700px 360px at 15% 0%, rgba(180, 130, 40, 0.06), transparent 60%),
+      linear-gradient(to right, var(--grid-guide) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-guide) 1px, transparent 1px);
+    background-size: auto, auto, 64px 64px, 64px 64px;
+  }
 
-.aegis-btn-primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .aegis-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    box-shadow: var(--shadow-card);
+  }
 
-.aegis-input {
-  background-color: var(--bg-elevated);
-  color: var(--text-primary);
-  border: 1.5px solid var(--border-subtle);
-  border-radius: 12px;
-  outline: none;
-  transition: border-color 0.15s ease;
-}
+  .aegis-elevated {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: 16px;
+    box-shadow: var(--shadow-elevated);
+  }
 
-.aegis-input:focus {
-  border-color: var(--bg-accent);
+  .aegis-bento {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  }
+
+  .aegis-bento:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: 0 12px 30px -10px rgba(20, 20, 19, 0.1);
+  }
+
+  .aegis-console {
+    background-color: var(--rail-bg);
+    color: var(--rail-text);
+    border: 1px solid var(--rail-border);
+    border-radius: 16px;
+    box-shadow: var(--shadow-elevated);
+  }
+
+  .aegis-well {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+    border-radius: 8px;
+  }
+
+  .btn-ink {
+    background-color: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    font-weight: 600;
+    font-size: 13.5px;
+    border-radius: 8px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(20, 20, 19, 0.14);
+    transition: background-color 140ms ease, transform 80ms ease;
+  }
+
+  .btn-ink:hover:not(:disabled) {
+    background-color: var(--btn-primary-hover);
+  }
+
+  .btn-ink:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+
+  .btn-ink:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Brushed Sovereign Gold CTA — Matte Luxury Finish, Zero Neon Glow */
+  .btn-accent {
+    background-color: var(--accent-fill);
+    color: var(--accent-fill-ink);
+    font-weight: 600;
+    font-size: 13.5px;
+    border: 1px solid rgba(20, 20, 19, 0.14);
+    border-radius: 8px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(20, 20, 19, 0.08);
+    transition: background-color 140ms ease, transform 80ms ease;
+  }
+
+  .btn-accent:hover:not(:disabled) {
+    background-color: var(--accent-fill-hover);
+  }
+
+  .btn-accent:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-outline {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-weight: 500;
+    font-size: 13px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(20, 20, 19, 0.04);
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .btn-outline:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+  }
+
+  .btn-outline:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-danger-subtle {
+    background-color: var(--status-err-bg);
+    color: var(--status-err-text);
+    font-weight: 600;
+    font-size: 13px;
+    border: 1px solid var(--status-err-border);
+    border-radius: 8px;
+    transition: filter 120ms ease;
+  }
+
+  .btn-danger-subtle:hover:not(:disabled) {
+    filter: brightness(0.97);
+  }
+
+  .input-field {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 13.5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    outline: none;
+    box-shadow: 0 1px 2px rgba(20, 20, 19, 0.03);
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+
+  .input-field::placeholder {
+    color: var(--text-faint);
+  }
+
+  .input-field:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(217, 160, 46, 0.18);
+  }
+
+  .pill-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 9px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: var(--status-ok-bg);
+    color: var(--status-ok-text);
+    border: 1px solid var(--status-ok-border);
+  }
+
+  .pill-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 9px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: var(--status-warn-bg);
+    color: var(--status-warn-text);
+    border: 1px solid var(--status-warn-border);
+  }
+
+  .pill-err {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 9px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: var(--status-err-bg);
+    color: var(--status-err-text);
+    border: 1px solid var(--status-err-border);
+  }
+
+  .pill-neutral {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 9px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: var(--bg-subtle);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-hairline);
+  }
+
+  /* Warm Champagne Gold Badge (Replaces cold indigo badge) */
+  .pill-gold {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+  }
+
+  .ledger-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+
+  .ledger-table th {
+    padding: 10px 16px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    background-color: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-hairline);
+    white-space: nowrap;
+  }
+
+  .ledger-table td {
+    padding: 13px 16px;
+    font-size: 13px;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-hairline);
+    vertical-align: middle;
+  }
+
+  .ledger-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .ledger-table tbody tr:hover {
+    background-color: var(--bg-subtle);
+  }
 }

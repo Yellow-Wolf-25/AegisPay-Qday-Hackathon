@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {MockTUSD8} from "../src/MockTUSD8.sol";
 import {PayeeRegistry} from "../src/PayeeRegistry.sol";
 import {StealthAnnouncer} from "../src/StealthAnnouncer.sol";
@@ -16,7 +17,7 @@ contract PolicyVaultTest is Test {
     address public owner = makeAddr("owner");
     address public facilitator = makeAddr("rustFacilitator");
     address public vendorController = makeAddr("acmeController");
-    address public vendorPayout = makeAddr("acmePayout");
+    address public vendorPayout;
     address public stealthAddr1 = makeAddr("stealthOneTime1");
     address public stealthAddr2 = makeAddr("stealthOneTime2");
     address public attacker = makeAddr("attacker");
@@ -27,16 +28,25 @@ contract PolicyVaultTest is Test {
     bytes32 public acmeHandleHash;
     bytes32 public unknownHandleHash;
 
-    // 33-byte dummy compressed secp256k1 pubkeys (0x02 prefix + 32 bytes)
-    bytes public spendingPubKey = abi.encodePacked(uint8(0x02), keccak256("acme-spending-pub"));
-    bytes public viewingPubKey = abi.encodePacked(uint8(0x03), keccak256("acme-viewing-pub"));
-    bytes public ephemeralPubKey = abi.encodePacked(uint8(0x02), keccak256("ephemeral-1"));
+    // Genuine 33-byte SEC1 compressed secp256k1 pubkeys derived via G * scalar
+    bytes public spendingPubKey;
+    bytes public viewingPubKey;
+    bytes public ephemeralPubKey;
     bytes public stealthMeta = abi.encodePacked(uint8(0xAB), bytes32(keccak256("INV-1042")));
 
     uint256 constant ONE_USD8 = 1e6; // tUSD8 uses 6 decimals
 
+    function _compressedKey(string memory label) internal returns (bytes memory pubKey, address addr) {
+        VmSafe.Wallet memory w = vm.createWallet(uint256(keccak256(bytes(label))));
+        uint8 prefix = (w.publicKeyY & 1) == 0 ? 0x02 : 0x03;
+        return (abi.encodePacked(prefix, bytes32(w.publicKeyX)), w.addr);
+    }
+
     function setUp() public {
         agent = vm.addr(agentPk);
+        (spendingPubKey, vendorPayout) = _compressedKey("aegispay:spend:acme-cloud");
+        (viewingPubKey, ) = _compressedKey("aegispay:view:acme-cloud");
+        (ephemeralPubKey, ) = _compressedKey("aegispay:ephemeral:1");
 
         vm.startPrank(owner);
         tusd8 = new MockTUSD8();
@@ -65,7 +75,7 @@ contract PolicyVaultTest is Test {
         );
         vm.stopPrank();
 
-        // Register verified vendor "acme-cloud" with stealth keys
+        // Register verified vendor "acme-cloud" with genuine secp256k1 stealth keys
         vm.prank(vendorController);
         acmeHandleHash = registry.registerPayee(
             "acme-cloud",
@@ -171,7 +181,6 @@ contract PolicyVaultTest is Test {
     // -------------------------------------------------------------------------
 
     function test_RevertWhen_StandardPayeeRedirectedToAttacker() public {
-        // Compromised AI passes verified handle "acme-cloud" but swaps recipient to attacker
         PolicyVault.PaymentAuthorization memory auth = _makeAuth(
             acmeHandleHash,
             attacker,
@@ -222,7 +231,6 @@ contract PolicyVaultTest is Test {
     }
 
     function test_RevertWhen_ExceedsTotalBudget() public {
-        // Spend 4 x 50 = 200 tUSD8 (exhausts budget)
         for (uint256 i = 0; i < 4; i++) {
             PolicyVault.PaymentAuthorization memory auth = _makeAuth(
                 acmeHandleHash,
@@ -236,7 +244,6 @@ contract PolicyVaultTest is Test {
             vault.executeAgentPaymentWithSig(auth, sig);
         }
 
-        // 5th payment of even 1 tUSD8 must revert
         PolicyVault.PaymentAuthorization memory over = _makeAuth(
             acmeHandleHash,
             stealthAddr1,
@@ -265,7 +272,6 @@ contract PolicyVaultTest is Test {
         vm.prank(facilitator);
         vault.executeAgentPaymentWithSig(auth, sig);
 
-        // Exact same x402 payload replayed must fail
         vm.prank(facilitator);
         vm.expectRevert(abi.encodeWithSelector(PolicyVault.NonceAlreadyUsed.selector, auth.nonce));
         vault.executeAgentPaymentWithSig(auth, sig);
@@ -299,13 +305,11 @@ contract PolicyVaultTest is Test {
         );
         bytes memory sig = _signPayment(auth, agentPk);
 
-        // Warp past auth.validBefore (1 hour)
         vm.warp(block.timestamp + 2 hours);
         vm.prank(facilitator);
         vm.expectRevert(PolicyVault.AuthorizationExpired.selector);
         vault.executeAgentPaymentWithSig(auth, sig);
 
-        // Warp past session expiry (24 hours) with a fresh auth
         vm.warp(block.timestamp + 2 days);
         PolicyVault.PaymentAuthorization memory auth2 = _makeAuth(
             acmeHandleHash,
@@ -335,12 +339,43 @@ contract PolicyVaultTest is Test {
         vault.executeAgentPaymentWithSig(auth, sig);
     }
 
+    function test_RevertWhen_InvalidSec1CompressedPubKeyPrefix() public {
+        bytes memory badPrefixKey = abi.encodePacked(uint8(0x04), keccak256("not-compressed"));
+        vm.prank(vendorController);
+        vm.expectRevert(PayeeRegistry.InvalidStealthPubKeyLength.selector);
+        registry.registerPayee(
+            "bad-key-vendor",
+            "Bad Key Vendor",
+            vendorPayout,
+            badPrefixKey,
+            viewingPubKey
+        );
+
+        vm.expectRevert(StealthAnnouncer.InvalidEphemeralPubKey.selector);
+        announcer.announce(1, stealthAddr1, badPrefixKey, stealthMeta);
+    }
+
+    function test_RevertWhen_QueueAuthorizationNotYetValid() public {
+        PolicyVault.PaymentAuthorization memory auth = _makeAuth(
+            acmeHandleHash,
+            stealthAddr2,
+            120 * ONE_USD8,
+            keccak256("nonce-future-q"),
+            true
+        );
+        auth.validAfter = uint64(block.timestamp + 1 hours);
+        auth.validBefore = uint64(block.timestamp + 2 hours);
+        bytes memory qSig = _signQueue(auth, agentPk);
+
+        vm.expectRevert(PolicyVault.AuthorizationNotYetValid.selector);
+        vault.queuePaymentWithSig(auth, "Future invoice", qSig);
+    }
+
     // -------------------------------------------------------------------------
     // Human-in-the-Loop Approval Queue & Privilege Separation
     // -------------------------------------------------------------------------
 
     function test_HumanInTheLoopQueueApproveAndReject() public {
-        // Queue a 120 tUSD8 stealth payment
         PolicyVault.PaymentAuthorization memory auth1 = _makeAuth(
             acmeHandleHash,
             stealthAddr2,
@@ -351,18 +386,15 @@ contract PolicyVaultTest is Test {
         bytes memory qSig1 = _signQueue(auth1, agentPk);
         uint256 q1 = vault.queuePaymentWithSig(auth1, "Exceeds 50 tUSD8 auto-pay cap", qSig1);
 
-        // Agent cannot self-approve
         vm.prank(agent);
         vm.expectRevert();
         vault.approveQueuedPayment(q1);
 
-        // Owner approves -> funds settle to stealth address + announced
         vm.prank(owner);
         vault.approveQueuedPayment(q1);
         assertEq(tusd8.balanceOf(stealthAddr2), 120 * ONE_USD8);
         assertEq(announcer.announcementCount(), 1);
 
-        // Queue a suspicious payment and reject it
         PolicyVault.PaymentAuthorization memory auth2 = _makeAuth(
             unknownHandleHash,
             attacker,
@@ -395,7 +427,6 @@ contract PolicyVaultTest is Test {
     function test_PayeeUpdateResetsVerification() public {
         assertTrue(registry.isVerifiedPayee(acmeHandleHash));
 
-        // Controller changes payout address -> verification automatically resets to false
         vm.prank(vendorController);
         registry.updatePayee(
             acmeHandleHash,
@@ -407,10 +438,6 @@ contract PolicyVaultTest is Test {
 
         assertFalse(registry.isVerifiedPayee(acmeHandleHash));
     }
-
-    // -------------------------------------------------------------------------
-    // Fuzz Test: No amount > perTxLimit can ever auto-execute
-    // -------------------------------------------------------------------------
 
     function testFuzz_NeverExceedsPerTxLimit(uint256 amount) public {
         amount = bound(amount, 50 * ONE_USD8 + 1, 1_000 * ONE_USD8);

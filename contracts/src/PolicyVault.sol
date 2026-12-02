@@ -272,7 +272,12 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
             if (trustedFacilitator != address(0) && msg.sender != trustedFacilitator) {
                 revert UnauthorizedFacilitator();
             }
-            if (auth.ephemeralPubKey.length != 33) revert InvalidStealthPayload();
+            if (
+                auth.ephemeralPubKey.length != 33 ||
+                (uint8(auth.ephemeralPubKey[0]) != 0x02 && uint8(auth.ephemeralPubKey[0]) != 0x03)
+            ) {
+                revert InvalidStealthPayload();
+            }
         }
 
         if (s.requireVerifiedPayee) {
@@ -334,9 +339,16 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
     ) external nonReentrant returns (uint256 queueId) {
         if (auth.recipient == address(0)) revert ZeroAddress();
         if (auth.amount == 0) revert ZeroAmount();
+        if (block.timestamp < auth.validAfter) revert AuthorizationNotYetValid();
         if (block.timestamp > auth.validBefore) revert AuthorizationExpired();
         if (usedNonces[auth.nonce]) revert NonceAlreadyUsed(auth.nonce);
-        if (auth.isStealth && auth.ephemeralPubKey.length != 33) revert InvalidStealthPayload();
+        if (
+            auth.isStealth &&
+            (auth.ephemeralPubKey.length != 33 ||
+                (uint8(auth.ephemeralPubKey[0]) != 0x02 && uint8(auth.ephemeralPubKey[0]) != 0x03))
+        ) {
+            revert InvalidStealthPayload();
+        }
 
         SessionPolicy storage s = sessions[auth.sessionSigner];
         if (!s.active) revert SessionNotFound();

@@ -64,10 +64,10 @@ flowchart LR
   - Genuine **Coinbase x402** HTTP `402 Payment Required` resource server + EIP-712 signer & facilitator (`src/x402.rs`, `src/live_chain.rs`).
   - Live QDay Aevum `44005` on-chain broadcaster (`alloy`) with seamless local Aevum-parity fallback if run offline.
   - AI Invoice Copilot (`gemini-2.5-flash` + offline-safe deterministic Rust fallback + prompt-injection detector).
-- **Beginner-Friendly Fintech UI (`web/` — Next.js 15 + Tailwind v4):**
-  - **Neon Yellow + Pitch Black (Dark)** & **Solar Yellow + Jet Black (Light)** theme switcher.
-  - **Home Landing Page (`/`)** with transparent fee table.
-  - **4-Mode App (`/app`):** `1. Send Privately`, `2. AI Auto-Pilot` (4-second hands-free incoming bill stream + scheduled recurring auto-pay timer + collapsible Live x402 Protocol Inspector), `3. Approvals & Limits`, and `4. Receive Privately` (Stealth Inbox, Read-Only Auditor Mode, Activity Log).
+- **Institutional Dual-Theme Fintech UI (`web/` — Next.js 15 + Tailwind v4):**
+  - **Obsidian Quantum Vault (Dark)** & **Mercury Alabaster (Light)** persistent theme switcher synced across all routes.
+  - **Executive Overview (`/`)** with live enforcement stream, verified contract registry, and competitive compliance matrix.
+  - **4-Workspace Vault Console (`/app`):** `AI Auto-Pilot & x402` (1-click scenarios + 4s hands-free stream + recurring scheduler + Live x402 Inspector), `Direct Stealth Pay`, `Approvals & Policy`, and `Stealth Inbox & Audit` (client-custodied browser key vault, Read-Only CPA Auditor Mode, 1-click CPA Audit CSV export).
   - **Visual Beginner Guide (`/docs`)** with custom annotated SVG diagrams for new crypto users.
   - **Shareable Private Pay Links (`/pay/[handle]`)** with live QR codes.
 
@@ -79,8 +79,8 @@ All security invariants are verified via automated Foundry & Rust tests:
 
 | Layer | Suite | Result | Attacks & Edge Cases Verified |
 |---|---|---|---|
-| **Smart Contracts** | `forge test -vv` (`contracts/test/PolicyVault.t.sol`) | **14 / 14 passed** (+ 256 fuzz runs) | Prompt-injection unverified payee (`PayeeNotVerified`), payee-hijack redirect (`PayeeRecipientMismatch`), per-tx cap + fuzz (`ExceedsPerTxLimit`), cumulative budget drain (`ExceedsTotalBudget`), x402 nonce replay (`NonceAlreadyUsed`), expired auth/session, 1-click Kill Switch (`SessionRevokedError`), unauthorized stealth facilitator, agent privilege escalation, CoP auto-reset on address change, Human Approval Queue approve/reject, ReentrancyGuard + SafeERC20. |
-| **Rust Engine** | `cargo test` (`rust-engine/`) | **3 / 3 passed** | Real secp256k1 stealth roundtrip + Read-Only Auditor View Key scan + stranger rejection; EIP-712 sign/verify + tamper detection; end-to-end HTTP `402` → `200`/`403` x402 & prompt-injection API flow. |
+| **Smart Contracts** | `forge test --root contracts -vv` | **16 / 16 passed** (+ 256 fuzz runs) | Prompt-injection unverified payee (`PayeeNotVerified`), payee-hijack redirect (`PayeeRecipientMismatch`), SEC1 compressed pubkey prefix validation (`0x02`/`0x03`), per-tx cap + fuzz (`ExceedsPerTxLimit`), cumulative budget drain (`ExceedsTotalBudget`), x402 nonce replay (`NonceAlreadyUsed`), `validAfter`/`validBefore` & session expiry, 1-click Kill Switch (`SessionRevokedError`), unauthorized stealth facilitator, agent privilege escalation, CoP auto-reset on address change, Human Approval Queue approve/reject, ReentrancyGuard + SafeERC20. |
+| **Rust Engine** | `cargo test --manifest-path rust-engine/Cargo.toml` | **5 / 5 passed** | Real secp256k1 stealth roundtrip + Read-Only Auditor View Key scan + stranger rejection; EIP-712 sign/verify + tamper detection; end-to-end HTTP `402` → `200`/`403` x402 flow; defense-in-depth LLM prompt-injection quarantine (`PromptInjectionQuarantined`); non-custodial payee registration key isolation. |
 | **Frontend** | `npm run build` (`web/`) | **0 errors, 0 warnings** | Strict TypeScript & production Next.js bundle across `/`, `/app`, `/docs`, and `/pay/[handle]`. |
 
 ---
@@ -115,7 +115,9 @@ cp .env.example .env
 ### 3. Run All Security Tests
 ```bash
 # Install Foundry libraries once (forge-std + OpenZeppelin v5.1.0)
-forge install --root contracts --no-git foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v5.1.0
+mkdir -p contracts/lib
+git clone --depth 1 https://github.com/foundry-rs/forge-std contracts/lib/forge-std
+git clone --depth 1 --branch v5.1.0 https://github.com/OpenZeppelin/openzeppelin-contracts contracts/lib/openzeppelin-contracts
 
 forge test --root contracts -vv
 cargo test --manifest-path rust-engine/Cargo.toml

@@ -97,6 +97,7 @@ pub struct X402SettlementResponse {
     pub scheme: String,
     pub network: String,
     pub tx_hash: String,
+    pub is_live_on_chain: bool,
     pub explorer_url: String,
     pub recipient_stealth_address: String,
     pub amount_display: String,

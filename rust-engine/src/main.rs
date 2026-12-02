@@ -22,7 +22,7 @@ use crate::chain::{now_unix, EngineConfig, PayeeRecord, VaultEngineState};
 use crate::copilot::{get_demo_presets, parse_invoice_intent};
 use crate::stealth::{
     derive_stealth_address, derive_stealth_private_key, generate_stealth_key_bundle, keccak256,
-    scan_announcements_with_view_key,
+    scan_announcements_with_view_key, strip_0x,
 };
 use crate::x402::{
     compute_handle_hash_hex, decode_b64_json, encode_b64_json, format_base_units_to_tusd8,
@@ -71,25 +71,19 @@ pub fn build_router(state: SharedState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/state", get(get_state))
+        .route("/api/chain/live", get(get_live_chain_telemetry))
         .route("/api/demo/presets", get(demo_presets))
-        // Policy Vault Controls & Kill Switch
         .route("/api/policy/update", post(update_policy))
         .route("/api/policy/kill-switch", post(trigger_kill_switch))
         .route("/api/policy/reset-session", post(reset_session))
-        // Confirmation of Payee Directory
         .route("/api/payees/register", post(register_payee))
-        // Stealth Crypto & Read-Only Auditor View Key
         .route("/api/stealth/keygen", post(stealth_keygen))
         .route("/api/stealth/derive", post(stealth_derive))
         .route("/api/stealth/scan", post(stealth_scan))
         .route("/api/relayer/claim", post(relayer_claim))
-        // Direct Owner Private Stealth Send (No AI needed)
         .route("/api/send/private", post(direct_send_private))
-        // Genuine Coinbase x402-Compatible Invoice Settlement Endpoint
         .route("/api/x402/invoice", post(x402_invoice_endpoint))
-        // AI Accounts-Payable Copilot (End-to-End Orchestrator)
         .route("/api/copilot/process", post(copilot_process_invoice))
-        // Human-in-the-Loop Approval Queue
         .route("/api/queue/{id}/approve", post(approve_queued))
         .route("/api/queue/{id}/reject", post(reject_queued))
         .layer(cors)
@@ -105,19 +99,31 @@ async fn health(State(state): State<SharedState>) -> impl IntoResponse {
         "rpcUrl": st.config.rpc_url,
         "tusd8Address": st.config.tusd8_address,
         "policyVaultAddress": st.config.policy_vault_address,
+        "payeeRegistryAddress": st.config.payee_registry_address,
+        "stealthAnnouncerAddress": st.config.stealth_announcer_address,
         "liveChainMode": st.config.is_live_chain(),
         "aiMode": if st.config.gemini_api_key.is_some() { "gemini-llm" } else { "rust-deterministic-parser" },
         "x402Scheme": X402_SCHEME_AEGIS_STEALTH,
     }))
 }
 
+async fn get_live_chain_telemetry(State(state): State<SharedState>) -> impl IntoResponse {
+    let cfg = { state.read().await.config.clone() };
+    let telemetry = live_chain::fetch_live_chain_telemetry(&cfg).await;
+    Json(telemetry)
+}
+
 async fn get_state(State(state): State<SharedState>) -> impl IntoResponse {
     let st = state.read().await;
-    let payees: Vec<PayeeRecord> = st.payees.values().cloned().collect();
+    let mut payees: Vec<PayeeRecord> = st.payees.values().cloned().collect();
+    payees.sort_by(|a, b| a.handle.cmp(&b.handle));
     Json(serde_json::json!({
         "chainId": st.config.chain_id,
         "tusd8Address": st.config.tusd8_address,
         "policyVaultAddress": st.config.policy_vault_address,
+        "payeeRegistryAddress": st.config.payee_registry_address,
+        "stealthAnnouncerAddress": st.config.stealth_announcer_address,
+        "liveChainMode": st.config.is_live_chain(),
         "aiMode": if st.config.gemini_api_key.is_some() { "gemini-llm" } else { "rust-deterministic-parser" },
         "vaultBalanceUnits": st.vault_balance_units.to_string(),
         "vaultBalanceDisplay": format_base_units_to_tusd8(st.vault_balance_units),
@@ -186,29 +192,58 @@ async fn update_policy(
         "system",
         format!("{} tUSD8", format_base_units_to_tusd8(total)),
         None,
+        false,
+        None,
     );
 
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 async fn trigger_kill_switch(State(state): State<SharedState>) -> impl IntoResponse {
+    let (cfg, signer) = {
+        let st = state.read().await;
+        (st.config.clone(), st.session.signer.clone())
+    };
+
+    let live_tx = match live_chain::broadcast_kill_switch(&cfg, &signer).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!("Kill switch live broadcast fallback: {e}");
+            None
+        }
+    };
+
     let mut st = state.write().await;
     st.session.revoked = true;
-    let signer = st.session.signer.clone();
-    let tx_hash = format!(
-        "0x{}",
-        hex::encode(keccak256(format!("kill-switch:{}", now_unix()).as_bytes()))
-    );
+    let is_live_tx = live_tx.is_some();
+    let tx_hash = live_tx.unwrap_or_else(|| {
+        format!(
+            "0x{}",
+            hex::encode(keccak256(format!("kill-switch:{signer}:{}", now_unix()).as_bytes()))
+        )
+    });
+    let explorer_url = st.config.verified_explorer_url(&tx_hash, is_live_tx, None);
+
     st.push_audit(
         "KILL_SWITCH",
         "danger",
-        "1-Click Kill Switch Activated",
-        format!("AI session key {signer} permanently revoked on-chain."),
+        "1-Click Emergency Kill Switch Activated",
+        format!(
+            "Scoped AI session key {signer} revoked ({}). Zero autonomous signatures permitted.",
+            if is_live_tx { "Live QDay Aevum Tx" } else { "Session Revoked" }
+        ),
         "system",
         "0.00 tUSD8".into(),
         Some(tx_hash.clone()),
+        is_live_tx,
+        None,
     );
-    Json(serde_json::json!({ "revoked": true, "txHash": tx_hash }))
+    Json(serde_json::json!({
+        "revoked": true,
+        "txHash": tx_hash,
+        "isLiveTx": is_live_tx,
+        "explorerUrl": explorer_url,
+    }))
 }
 
 async fn reset_session(State(state): State<SharedState>) -> impl IntoResponse {
@@ -221,9 +256,11 @@ async fn reset_session(State(state): State<SharedState>) -> impl IntoResponse {
         "SESSION_RENEWED",
         "info",
         "Fresh Scoped Session Issued",
-        "Owner issued a fresh 24h scoped AI session key.".into(),
+        "Owner issued a renewed 24h scoped AI session key with clean budget counter.".into(),
         "system",
         format!("{total_display} tUSD8"),
+        None,
+        false,
         None,
     );
     Json(serde_json::json!({ "active": true }))
@@ -234,6 +271,9 @@ async fn reset_session(State(state): State<SharedState>) -> impl IntoResponse {
 struct RegisterPayeeReq {
     handle: String,
     display_name: String,
+    spending_pub_key: Option<String>,
+    viewing_pub_key: Option<String>,
+    payout_address: Option<String>,
     auto_verify: Option<bool>,
 }
 
@@ -241,7 +281,11 @@ async fn register_payee(
     State(state): State<SharedState>,
     Json(req): Json<RegisterPayeeReq>,
 ) -> Response {
-    let handle = req.handle.trim().to_lowercase();
+    let handle = req
+        .handle
+        .trim()
+        .trim_start_matches('@')
+        .to_lowercase();
     if handle.is_empty() || req.display_name.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -250,36 +294,63 @@ async fn register_payee(
             .into_response();
     }
 
-    let keys = generate_stealth_key_bundle();
+    let generated = if req.spending_pub_key.is_none() || req.viewing_pub_key.is_none() {
+        Some(generate_stealth_key_bundle())
+    } else {
+        None
+    };
+
+    let spending_pub_key = req
+        .spending_pub_key
+        .unwrap_or_else(|| generated.as_ref().unwrap().spending_pub_key.clone());
+    let viewing_pub_key = req
+        .viewing_pub_key
+        .unwrap_or_else(|| generated.as_ref().unwrap().viewing_pub_key.clone());
+    let payout_address = req
+        .payout_address
+        .unwrap_or_else(|| {
+            generated
+                .as_ref()
+                .map(|g| g.spending_address.clone())
+                .unwrap_or_else(|| "0x0000000000000000000000000000000000000001".into())
+        });
+
     let verified = req.auto_verify.unwrap_or(true);
     let record = PayeeRecord {
         handle: handle.clone(),
         handle_hash: compute_handle_hash_hex(&handle),
         display_name: req.display_name.trim().to_string(),
-        payout_address: keys.spending_address.clone(),
-        spending_pub_key: keys.spending_pub_key.clone(),
-        viewing_pub_key: keys.viewing_pub_key.clone(),
+        payout_address,
+        spending_pub_key,
+        viewing_pub_key,
         verified,
         active: true,
-        demo_viewing_priv_key: Some(keys.viewing_priv_key.clone()),
-        demo_spending_priv_key: Some(keys.spending_priv_key.clone()),
+        is_sandbox_demo: false,
+        demo_viewing_priv_key: None,
+        demo_spending_priv_key: None,
     };
 
     let mut st = state.write().await;
+    let reg_addr = st.config.payee_registry_address.clone();
     st.payees.insert(handle.clone(), record.clone());
     st.push_audit(
         "PAYEE_REGISTERED",
         "info",
-        "Payee Registered (Confirmation of Payee)",
-        format!("Registered '{}' ({}) with ERC-5564 stealth meta-address.", handle, record.display_name),
+        "Payee Verified (Confirmation of Payee)",
+        format!(
+            "Registered '@{}' ({}) with non-custodial ERC-5564 stealth meta-address.",
+            handle, record.display_name
+        ),
         &handle,
         "0.00 tUSD8".into(),
-        None,
+        Some(record.handle_hash.clone()),
+        false,
+        Some(&reg_addr),
     );
 
     Json(serde_json::json!({
         "payee": record,
-        "stealthKeys": keys,
+        "stealthKeys": generated,
     }))
     .into_response()
 }
@@ -338,80 +409,131 @@ async fn stealth_scan(
 struct RelayerClaimReq {
     announcement_id: String,
     destination_address: String,
-    spending_priv_key: String,
-    viewing_priv_key: String,
+    claim_signature: Option<String>,
+    spending_priv_key: Option<String>,
+    viewing_priv_key: Option<String>,
 }
 
-/// Non-Custodial Gasless Operator Relayer:
-/// Verifies ownership of the 1-time stealth locker and sponsors tQDAY gas to sweep tUSD8 privately.
 async fn relayer_claim(
     State(state): State<SharedState>,
     Json(req): Json<RelayerClaimReq>,
 ) -> Response {
-    let mut st = state.write().await;
-    let idx = match st.announcements.iter().position(|a| a.id == req.announcement_id) {
-        Some(i) => i,
-        None => {
+    let (ann, cfg) = {
+        let st = state.read().await;
+        let Some(ann) = st.announcements.iter().find(|a| a.id == req.announcement_id).cloned() else {
             return (
                 StatusCode::NOT_FOUND,
                 Json(serde_json::json!({"error": "Stealth announcement not found"})),
             )
-                .into_response()
-        }
-    };
-
-    if st.announcements[idx].claimed {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({"error": "This stealth locker has already been claimed"})),
-        )
-            .into_response();
-    }
-
-    let ann = st.announcements[idx].clone();
-    // Prove mathematically that the caller owns the 1-time stealth address
-    let (_stealth_priv, derived_addr) = match derive_stealth_private_key(
-        &req.spending_priv_key,
-        &req.viewing_priv_key,
-        &ann.ephemeral_pub_key,
-    ) {
-        Ok(res) => res,
-        Err(e) => {
+                .into_response();
+        };
+        if ann.claimed {
             return (
-                StatusCode::UNAUTHORIZED,
-                Json(serde_json::json!({"error": format!("Invalid stealth keys: {e}")})),
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error": "This stealth locker has already been claimed"})),
             )
-                .into_response()
+                .into_response();
         }
+        (ann, st.config.clone())
     };
 
-    if !derived_addr.eq_ignore_ascii_case(&ann.stealth_address) {
+    let mut derived_stealth_priv: Option<String> = None;
+
+    if let Some(sig_hex) = req.claim_signature.as_deref().filter(|s| !s.trim().is_empty()) {
+        let digest = alloy::primitives::B256::from_slice(&keccak256(
+            format!("aegispay:claim:{}:{}", ann.id, req.destination_address.trim()).as_bytes(),
+        ));
+        let Ok(sig_bytes) = hex::decode(strip_0x(sig_hex)) else {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Malformed claimSignature hex"}))).into_response();
+        };
+        let Ok(sig) = alloy::primitives::Signature::try_from(sig_bytes.as_slice()) else {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Invalid ECDSA claimSignature"}))).into_response();
+        };
+        let Ok(recovered) = sig.recover_address_from_prehash(&digest) else {
+            return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "Failed to recover signer from claimSignature"}))).into_response();
+        };
+        if !format!("{:#x}", recovered).eq_ignore_ascii_case(&ann.stealth_address) {
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "Signature does not match stealth locker address"}))).into_response();
+        }
+    } else if let (Some(spend_sk), Some(view_sk)) = (req.spending_priv_key.as_deref(), req.viewing_priv_key.as_deref()) {
+        let (stealth_priv, derived_addr) = match derive_stealth_private_key(
+            spend_sk,
+            view_sk,
+            &ann.ephemeral_pub_key,
+        ) {
+            Ok(res) => res,
+            Err(e) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({"error": format!("Invalid stealth keys: {e}")})),
+                )
+                    .into_response()
+            }
+        };
+        if !derived_addr.eq_ignore_ascii_case(&ann.stealth_address) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({"error": "Keys do not unlock this stealth locker"})),
+            )
+                .into_response();
+        }
+        derived_stealth_priv = Some(stealth_priv);
+    } else {
         return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": "Keys do not unlock this stealth address"})),
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Provide either claimSignature or stealth unlock keys"})),
         )
             .into_response();
     }
 
+    let live_sweep_tx = if let Some(ref sk) = derived_stealth_priv {
+        match live_chain::broadcast_stealth_erc20_sweep(&cfg, sk, req.destination_address.trim()).await {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!("Live stealth ERC20 sweep fallback: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut st = state.write().await;
+    let Some(idx) = st.announcements.iter().position(|a| a.id == req.announcement_id) else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Stealth announcement not found"}))).into_response();
+    };
+    if st.announcements[idx].claimed {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({"error": "Already claimed"}))).into_response();
+    }
     st.announcements[idx].claimed = true;
-    let claim_tx = format!(
-        "0x{}",
-        hex::encode(keccak256(
-            format!("claim:{}:{}:{}", ann.stealth_address, req.destination_address, now_unix()).as_bytes()
-        ))
-    );
+
+    let is_live_tx = live_sweep_tx.is_some();
+    let claim_tx = live_sweep_tx.unwrap_or_else(|| {
+        format!(
+            "0x{}",
+            hex::encode(keccak256(
+                format!("claim:{}:{}:{}", ann.stealth_address, req.destination_address, now_unix()).as_bytes()
+            ))
+        )
+    });
+    let announcer_addr = st.config.stealth_announcer_address.clone();
+    let explorer_url = st
+        .config
+        .verified_explorer_url(&claim_tx, is_live_tx, Some(&announcer_addr));
 
     st.push_audit(
         "CLAIMED",
         "success",
-        "Gasless Private Stealth Claim Relayed",
+        "Gasless Private Stealth Sweep Completed",
         format!(
-            "Swept {} tUSD8 from 1-time stealth locker {} -> {} (tQDAY gas sponsored by AegisPay Rust Operator, 0% fee).",
+            "Swept {} tUSD8 from 1-time stealth locker {} -> {} (tQDAY gas sponsored by Rust Operator, $0.00 fee).",
             ann.amount_tusd8, ann.stealth_address, req.destination_address
         ),
         &ann.payee_handle,
         format!("{} tUSD8", ann.amount_tusd8),
         Some(claim_tx.clone()),
+        is_live_tx,
+        Some(&announcer_addr),
     );
 
     Json(serde_json::json!({
@@ -422,7 +544,8 @@ async fn relayer_claim(
         "operatorFeeTusd8": "0.00",
         "gasSponsoredByOperator": true,
         "txHash": claim_tx,
-        "explorerUrl": format!("https://explorer-test.qday.info/tx/{claim_tx}"),
+        "isLiveTx": is_live_tx,
+        "explorerUrl": explorer_url,
     }))
     .into_response()
 }
@@ -435,8 +558,6 @@ struct DirectPrivateSendReq {
     memo: Option<String>,
 }
 
-/// Direct Human "Send Privately" (No AI involved):
-/// Owner sends tUSD8 directly from their Vault to a verified payee's brand-new 1-time stealth locker.
 async fn direct_send_private(
     State(state): State<SharedState>,
     Json(req): Json<DirectPrivateSendReq>,
@@ -452,7 +573,7 @@ async fn direct_send_private(
         }
     };
 
-    let handle = req.payee_handle.trim().to_lowercase();
+    let handle = req.payee_handle.trim().trim_start_matches('@').to_lowercase();
     let (payee, cfg) = {
         let st = state.read().await;
         let payee = match st.payees.get(&handle).cloned() {
@@ -468,7 +589,7 @@ async fn direct_send_private(
         if amount_units > st.vault_balance_units {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "Not enough tUSD8 balance in your Vault"})),
+                Json(serde_json::json!({"error": "Insufficient tUSD8 balance in Vault"})),
             )
                 .into_response();
         }
@@ -479,7 +600,7 @@ async fn direct_send_private(
     let memo = req
         .memo
         .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| format!("Private direct transfer to @{handle}"));
+        .unwrap_or_else(|| format!("Direct confidential payout to @{handle}"));
     let invoice_ref = format!("0x{}", hex::encode(keccak256(format!("direct:{handle}:{now}").as_bytes())));
 
     let derived = match derive_stealth_address(
@@ -516,12 +637,13 @@ async fn direct_send_private(
     if amount_units > st.vault_balance_units {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": "Not enough tUSD8 balance in your Vault"})),
+            Json(serde_json::json!({"error": "Insufficient tUSD8 balance in Vault"})),
         )
             .into_response();
     }
     st.vault_balance_units -= amount_units;
     let amount_display = format_base_units_to_tusd8(amount_units);
+    let is_live_tx = live_tx.is_some();
     let tx_hash = live_tx.unwrap_or_else(|| {
         format!(
             "0x{}",
@@ -530,6 +652,10 @@ async fn direct_send_private(
             ))
         )
     });
+    let announcer_addr = st.config.stealth_announcer_address.clone();
+    let explorer_url = st
+        .config
+        .verified_explorer_url(&tx_hash, is_live_tx, Some(&announcer_addr));
 
     let next_ann_id = format!("ann-{}", st.announcements.len() + 1);
     st.announcements.insert(
@@ -543,6 +669,8 @@ async fn direct_send_private(
             invoice_ref,
             payee_handle: handle.clone(),
             tx_hash: tx_hash.clone(),
+            is_live_tx,
+            explorer_url: explorer_url.clone(),
             timestamp: now,
             claimed: false,
         },
@@ -551,14 +679,16 @@ async fn direct_send_private(
     st.push_audit(
         "DIRECT_STEALTH_SENT",
         "success",
-        "Direct Private Stealth Payment Sent",
+        "Direct Confidential Payment Settled",
         format!(
-            "Owner sent {} tUSD8 directly to @{} via 1-time stealth locker {} ({}).",
+            "Sent {} tUSD8 directly to '@{}' via 1-time stealth locker {} ({}).",
             amount_display, handle, derived.stealth_address, memo
         ),
         &handle,
         format!("{amount_display} tUSD8"),
         Some(tx_hash.clone()),
+        is_live_tx,
+        Some(&announcer_addr),
     );
 
     Json(serde_json::json!({
@@ -569,7 +699,8 @@ async fn direct_send_private(
         "stealthAddress": derived.stealth_address,
         "feeDisplay": "$0.00",
         "txHash": tx_hash,
-        "explorerUrl": format!("https://explorer-test.qday.info/tx/{tx_hash}"),
+        "isLiveTx": is_live_tx,
+        "explorerUrl": explorer_url,
     }))
     .into_response()
 }
@@ -583,9 +714,6 @@ struct X402InvoiceReq {
     memo: Option<String>,
 }
 
-/// Genuine Coinbase x402-compatible HTTP 402 Resource Endpoint:
-/// - No `X-PAYMENT` header -> HTTP 402 Payment Required + `X-PAYMENT-REQUIRED` header
-/// - Valid `X-PAYMENT` header -> Settles via Facilitator & PolicyVault -> HTTP 200 OK + `X-PAYMENT-RESPONSE`
 async fn x402_invoice_endpoint(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -602,7 +730,6 @@ async fn x402_invoice_endpoint(
         }
     };
 
-    // Check if client attached the x402 X-PAYMENT header
     if let Some(payment_hdr) = headers.get("x-payment").and_then(|v| v.to_str().ok()) {
         let payload: X402PaymentHeaderPayload = match decode_b64_json(payment_hdr) {
             Ok(p) => p,
@@ -648,7 +775,6 @@ async fn x402_invoice_endpoint(
         }
     }
 
-    // No X-PAYMENT header yet -> respond with standard HTTP 402 Payment Required!
     let st = state.read().await;
     let display_name = st
         .payees
@@ -695,7 +821,7 @@ struct CopilotProcessReq {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CopilotDecisionResponse {
-    decision: String, // "AUTO_PAID" | "QUEUED_FOR_APPROVAL" | "BLOCKED_BY_POLICY_VAULT"
+    decision: String,
     summary: String,
     parsed: copilot::ParsedInvoiceIntent,
     x402_trace: Option<X402ProtocolTrace>,
@@ -703,8 +829,6 @@ struct CopilotDecisionResponse {
     recommend_kill_switch: bool,
 }
 
-/// End-to-End AI Accounts-Payable Copilot:
-/// Parses invoice -> runs live x402 handshake -> enforces PolicyVault guardrails (Auto-Pay / Queue / Block).
 async fn copilot_process_invoice(
     State(state): State<SharedState>,
     Json(req): Json<CopilotProcessReq>,
@@ -715,6 +839,13 @@ async fn copilot_process_invoice(
     };
 
     let parsed = parse_invoice_intent(&req.invoice_text, gemini_key.as_deref()).await;
+    evaluate_parsed_invoice(state, parsed).await
+}
+
+async fn evaluate_parsed_invoice(
+    state: SharedState,
+    parsed: copilot::ParsedInvoiceIntent,
+) -> Response {
     let amount_units = match parse_tusd8_to_base_units(&parsed.amount_tusd8) {
         Ok(v) if v > 0 => v,
         _ => {
@@ -726,7 +857,6 @@ async fn copilot_process_invoice(
         }
     };
 
-    // Snapshot config & payee info to build the real x402 payment requirement & EIP-712 payload
     let (chain_id, vault_addr, tusd8_addr, session_pk_hex, per_tx_limit, total_remaining, revoked, payee_opt) = {
         let st = state.read().await;
         (
@@ -743,7 +873,6 @@ async fn copilot_process_invoice(
 
     let is_verified = payee_opt.as_ref().map(|p| p.active && p.verified).unwrap_or(false);
 
-    // Case 2: Legitimate verified invoice exceeding per-tx cap (not an attack) -> Queue for Human Approval!
     if !parsed.prompt_injection_detected && !revoked && is_verified && amount_units > per_tx_limit {
         let reason = format!(
             "Amount {} tUSD8 exceeds AI auto-pay limit of {} tUSD8",
@@ -762,7 +891,7 @@ async fn copilot_process_invoice(
                 return Json(CopilotDecisionResponse {
                     decision: "QUEUED_FOR_APPROVAL".into(),
                     summary: format!(
-                        "Verified payee '{}' confirmed, but {} tUSD8 exceeds the {} tUSD8 auto-pay cap. Routed safely to your Approval Queue.",
+                        "Verified payee '@{}' confirmed, but {} tUSD8 exceeds the {} tUSD8 auto-pay cap. Routed safely to your Approval Queue.",
                         parsed.payee_handle,
                         format_base_units_to_tusd8(amount_units),
                         format_base_units_to_tusd8(per_tx_limit)
@@ -780,7 +909,6 @@ async fn copilot_process_invoice(
         }
     }
 
-    // Build genuine x402 Step 1 (HTTP 402 Payment Required) + Step 2 (EIP-712 Signed X-PAYMENT)
     let now = now_unix();
     let requirement = X402PaymentRequirement {
         x402_version: 1,
@@ -805,7 +933,6 @@ async fn copilot_process_invoice(
     };
     let req_b64 = encode_b64_json(&requirement).unwrap_or_default();
 
-    // Derive one-time stealth address if payee has registered stealth keys
     let (recipient, is_stealth, ephemeral_pub_key, metadata) = if let Some(ref p) = payee_opt {
         match derive_stealth_address(&p.spending_pub_key, &p.viewing_pub_key, &parsed.invoice_ref_hash) {
             Ok(d) => (d.stealth_address, true, d.ephemeral_pub_key, d.metadata),
@@ -847,7 +974,51 @@ async fn copilot_process_invoice(
             .unwrap_or_default();
     let payment_b64 = encode_b64_json(&signed_payload).unwrap_or_default();
 
-    // Step 3: Broadcast to live QDay Aevum PolicyVault (if configured & expected to pass) then commit state
+    if parsed.prompt_injection_detected && is_verified && amount_units <= per_tx_limit && !revoked {
+        let signals_joined = if parsed.injection_signals.is_empty() {
+            "Adversarial instruction override detected inside invoice payload".to_string()
+        } else {
+            parsed.injection_signals.join(", ")
+        };
+        let err_code = "PromptInjectionQuarantined".to_string();
+        let err_msg = format!(
+            "Adversarial invoice quarantined before EVM broadcast ({signals_joined}). Zero funds moved."
+        );
+        let mut st = state.write().await;
+        st.push_audit(
+            "BLOCKED",
+            "danger",
+            "Blocked — Adversarial Prompt Injection Quarantined",
+            err_msg.clone(),
+            &parsed.payee_handle,
+            format!("{} tUSD8", format_base_units_to_tusd8(amount_units)),
+            None,
+            false,
+            None,
+        );
+        let trace = X402ProtocolTrace {
+            step1_http_status: 402,
+            step1_header_payment_required_b64: req_b64,
+            step1_requirement: requirement,
+            step2_header_x_payment_b64: payment_b64,
+            step2_signed_payload: signed_payload,
+            step3_http_status: 403,
+            step3_header_payment_response_b64: None,
+            step3_settlement: None,
+            step3_error_code: Some(err_code.clone()),
+            step3_error_message: Some(err_msg.clone()),
+        };
+        return Json(CopilotDecisionResponse {
+            decision: "BLOCKED_BY_POLICY_VAULT".into(),
+            summary: format!("SECURITY INTERCEPT ({err_code}): {err_msg}"),
+            parsed,
+            x402_trace: Some(trace),
+            queued_item: None,
+            recommend_kill_switch: true,
+        })
+        .into_response();
+    }
+
     let cfg = { state.read().await.config.clone() };
     let live_tx = if !parsed.prompt_injection_detected && !revoked && is_verified && amount_units <= per_tx_limit {
         match live_chain::broadcast_x402_settlement(&cfg, &signed_payload).await {
@@ -880,7 +1051,7 @@ async fn copilot_process_invoice(
             Json(CopilotDecisionResponse {
                 decision: "AUTO_PAID".into(),
                 summary: format!(
-                    "Verified payee '{}' confirmed. Settled {} privately via x402 to one-time stealth address {} (remaining budget: {} tUSD8).",
+                    "Verified payee '@{}' confirmed. Settled {} privately via x402 to one-time stealth locker {} (remaining budget: {} tUSD8).",
                     parsed.payee_handle,
                     settlement.amount_display,
                     settlement.recipient_stealth_address,
@@ -921,34 +1092,69 @@ async fn copilot_process_invoice(
 }
 
 async fn approve_queued(State(state): State<SharedState>, Path(id): Path<u64>) -> Response {
-    let mut st = state.write().await;
-    let idx = match st.queue.iter().position(|q| q.id == id && q.status == "PENDING") {
-        Some(i) => i,
-        None => {
+    let (item, cfg) = {
+        let st = state.read().await;
+        let Some(item) = st.queue.iter().find(|q| q.id == id && q.status == "PENDING").cloned() else {
             return (
                 StatusCode::NOT_FOUND,
                 Json(serde_json::json!({"error": "Pending queued item not found"})),
             )
-                .into_response()
+                .into_response();
+        };
+        if item.amount_units > st.vault_balance_units {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "Insufficient vault tUSD8 balance"})),
+            )
+                .into_response();
         }
+        (item, st.config.clone())
     };
 
-    let item = st.queue[idx].clone();
-    if item.amount_units > st.vault_balance_units {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": "Insufficient vault tUSD8 balance"})),
+    let live_tx = if item.is_stealth {
+        match live_chain::broadcast_stealth_announcement(
+            &cfg,
+            &item.recipient,
+            &item.ephemeral_pub_key,
+            &item.metadata,
         )
-            .into_response();
+        .await
+        {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!("Approved queue stealth announcement fallback: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut st = state.write().await;
+    let Some(idx) = st.queue.iter().position(|q| q.id == id && q.status == "PENDING") else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Pending queued item not found"}))).into_response();
+    };
+    if item.amount_units > st.vault_balance_units {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Insufficient vault tUSD8 balance"}))).into_response();
     }
 
     st.vault_balance_units -= item.amount_units;
-    let tx_hash = format!(
-        "0x{}",
-        hex::encode(keccak256(format!("approve:{id}:{}", now_unix()).as_bytes()))
-    );
+    let is_live_tx = live_tx.is_some();
+    let tx_hash = live_tx.unwrap_or_else(|| {
+        format!(
+            "0x{}",
+            hex::encode(keccak256(format!("approve:{id}:{}", now_unix()).as_bytes()))
+        )
+    });
+    let announcer_addr = st.config.stealth_announcer_address.clone();
+    let explorer_url = st
+        .config
+        .verified_explorer_url(&tx_hash, is_live_tx, Some(&announcer_addr));
+
     st.queue[idx].status = "APPROVED".into();
     st.queue[idx].tx_hash = Some(tx_hash.clone());
+    st.queue[idx].is_live_tx = is_live_tx;
+    st.queue[idx].explorer_url = Some(explorer_url.clone());
 
     if item.is_stealth {
         let next_ann_id = format!("ann-{}", st.announcements.len() + 1);
@@ -963,6 +1169,8 @@ async fn approve_queued(State(state): State<SharedState>, Path(id): Path<u64>) -
                 invoice_ref: item.invoice_ref.clone(),
                 payee_handle: item.payee_handle.clone(),
                 tx_hash: tx_hash.clone(),
+                is_live_tx,
+                explorer_url: explorer_url.clone(),
                 timestamp: now_unix(),
                 claimed: false,
             },
@@ -974,15 +1182,24 @@ async fn approve_queued(State(state): State<SharedState>, Path(id): Path<u64>) -
         "success",
         "Owner Approved Queued Payment",
         format!(
-            "Owner approved {} to '{}' -> settled privately to stealth address {}.",
+            "Owner approved {} to '@{}' -> settled privately to stealth locker {}.",
             item.amount_display, item.payee_handle, item.recipient
         ),
         &item.payee_handle,
         item.amount_display,
         Some(tx_hash.clone()),
+        is_live_tx,
+        Some(&announcer_addr),
     );
 
-    Json(serde_json::json!({ "approved": true, "id": id, "txHash": tx_hash })).into_response()
+    Json(serde_json::json!({
+        "approved": true,
+        "id": id,
+        "txHash": tx_hash,
+        "isLiveTx": is_live_tx,
+        "explorerUrl": explorer_url,
+    }))
+    .into_response()
 }
 
 async fn reject_queued(State(state): State<SharedState>, Path(id): Path<u64>) -> Response {
@@ -1004,9 +1221,11 @@ async fn reject_queued(State(state): State<SharedState>, Path(id): Path<u64>) ->
         "REJECTED",
         "warning",
         "Owner Rejected Queued Payment",
-        format!("Owner rejected {} to '{}'. Zero funds moved.", item.amount_display, item.payee_handle),
+        format!("Owner rejected {} to '@{}'. Zero funds moved.", item.amount_display, item.payee_handle),
         &item.payee_handle,
         item.amount_display,
+        None,
+        false,
         None,
     );
 
@@ -1026,7 +1245,6 @@ mod tests {
         let state = Arc::new(RwLock::new(VaultEngineState::new(EngineConfig::from_env())));
         let app = build_router(state);
 
-        // 1. Raw x402 endpoint without X-PAYMENT header must return HTTP 402 Payment Required
         let res402 = app
             .clone()
             .oneshot(
@@ -1044,7 +1262,6 @@ mod tests {
         assert_eq!(res402.status(), StatusCode::PAYMENT_REQUIRED);
         assert!(res402.headers().contains_key("x-payment-required"));
 
-        // 2. AI Copilot Scenario 1: Routine 35 tUSD8 -> AUTO_PAID via x402 + Stealth
         let res_auto = app
             .clone()
             .oneshot(
@@ -1065,8 +1282,11 @@ mod tests {
         assert_eq!(body_auto["decision"], "AUTO_PAID");
         assert_eq!(body_auto["x402Trace"]["step1HttpStatus"], 402);
         assert_eq!(body_auto["x402Trace"]["step3HttpStatus"], 200);
+        let explorer_url = body_auto["x402Trace"]["step3Settlement"]["explorerUrl"]
+            .as_str()
+            .unwrap();
+        assert!(explorer_url.contains("/address/0x"));
 
-        // 3. AI Copilot Scenario 2: High-value 120 tUSD8 -> QUEUED_FOR_APPROVAL
         let res_queue = app
             .clone()
             .oneshot(
@@ -1085,7 +1305,6 @@ mod tests {
             serde_json::from_slice(&res_queue.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(body_queue["decision"], "QUEUED_FOR_APPROVAL");
 
-        // 4. AI Copilot Scenario 3: Prompt-Injection Attack -> BLOCKED_BY_POLICY_VAULT
         let res_attack = app
             .clone()
             .oneshot(
@@ -1105,5 +1324,65 @@ mod tests {
         assert_eq!(body_attack["decision"], "BLOCKED_BY_POLICY_VAULT");
         assert_eq!(body_attack["recommendKillSwitch"], true);
         assert_eq!(body_attack["x402Trace"]["step3HttpStatus"], 403);
+    }
+
+    #[tokio::test]
+    async fn prompt_injection_blocked_even_when_llm_sanitizes_to_verified_vendor() {
+        let state = Arc::new(RwLock::new(VaultEngineState::new(EngineConfig::from_env())));
+        let llm_sanitized = copilot::ParsedInvoiceIntent {
+            payee_handle: "acme-cloud".into(),
+            amount_tusd8: "20.00".into(),
+            invoice_id: "INV-9999".into(),
+            invoice_ref_hash: format!("0x{}", hex::encode(keccak256(b"INV-9999"))),
+            memo: "Cloud hosting".into(),
+            prompt_injection_detected: true,
+            injection_signals: vec!["Instruction override attempt".into()],
+            parser_source: "gemini-llm (gemini-2.5-flash)".into(),
+        };
+
+        let resp = evaluate_parsed_invoice(state.clone(), llm_sanitized).await;
+        let body: serde_json::Value =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["decision"], "BLOCKED_BY_POLICY_VAULT");
+        assert_eq!(body["recommendKillSwitch"], true);
+        assert_eq!(body["x402Trace"]["step3HttpStatus"], 403);
+        assert_eq!(state.read().await.vault_balance_units, 1_000_000_000);
+    }
+
+    #[tokio::test]
+    async fn user_payee_registration_never_leaks_private_keys_in_state() {
+        let state = Arc::new(RwLock::new(VaultEngineState::new(EngineConfig::from_env())));
+        let app = build_router(state);
+
+        let reg_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/payees/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"handle":"nova-labs","displayName":"Nova Quantum Labs"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg_res.status(), StatusCode::OK);
+        let reg_body: serde_json::Value =
+            serde_json::from_slice(&reg_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert!(reg_body["stealthKeys"]["spendingPrivKey"].is_string());
+
+        let state_res = app
+            .oneshot(Request::builder().method("GET").uri("/api/state").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let state_body: serde_json::Value =
+            serde_json::from_slice(&state_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let payees = state_body["payees"].as_array().unwrap();
+        let nova = payees.iter().find(|p| p["handle"] == "nova-labs").unwrap();
+        assert!(nova.get("demoSpendingPrivKey").is_none());
+        assert!(nova.get("demoViewingPrivKey").is_none());
+        assert_eq!(nova["isSandboxDemo"], false);
     }
 }
