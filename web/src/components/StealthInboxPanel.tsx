@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { QrCode, ExternalLink, Copy, Check, Plus } from "lucide-react";
@@ -13,7 +13,7 @@ import {
   type ScannedStealthMatch,
   type StealthKeyBundle,
 } from "@/lib/api";
-import { shortAddr } from "@/lib/aevum";
+import { getSavedWalletSession, shortAddr, WALLET_SYNC_EVENT, type ConnectedWalletSession } from "@/lib/aevum";
 
 interface StealthInboxPanelProps {
   state: EngineState;
@@ -38,7 +38,18 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
   const [scanMatches, setScanMatches] = useState<ScannedStealthMatch[] | null>(null);
   const [scanBusy, setScanBusy] = useState(false);
 
-  const [claimDest, setClaimDest] = useState("0x71C7656EC7ab88b098defB751B7401B5f6d8976F");
+  const [claimDest, setClaimDest] = useState(
+    () => getSavedWalletSession()?.address || "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+  );
+
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const next = (e as CustomEvent<ConnectedWalletSession | null>).detail;
+      if (next?.address) setClaimDest(next.address);
+    };
+    window.addEventListener(WALLET_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(WALLET_SYNC_EVENT, onSync);
+  }, []);
   const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedHandle, setCopiedHandle] = useState<string | null>(null);

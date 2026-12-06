@@ -4,7 +4,15 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sun, Moon, Wallet, ArrowUpRight } from "lucide-react";
-import { AEVUM_NETWORK, connectWallet, shortAddr, switchOrAddAevumNetwork } from "@/lib/aevum";
+import {
+  AEVUM_NETWORK,
+  connectWallet,
+  getSavedWalletSession,
+  shortAddr,
+  switchOrAddAevumNetwork,
+  WALLET_SYNC_EVENT,
+  type ConnectedWalletSession,
+} from "@/lib/aevum";
 import { api, type LiveChainTelemetry } from "@/lib/api";
 import { AegisLogo } from "./AegisLogo";
 
@@ -22,6 +30,15 @@ export function Navbar({ darkMode, onToggleTheme, sessionRevoked = false }: Navb
 
   useEffect(() => {
     let mounted = true;
+    const saved = getSavedWalletSession();
+    if (saved) setWalletAddr(saved.address);
+
+    const onWalletSync = (e: Event) => {
+      const next = (e as CustomEvent<ConnectedWalletSession | null>).detail;
+      setWalletAddr(next?.address || null);
+    };
+    window.addEventListener(WALLET_SYNC_EVENT, onWalletSync);
+
     api
       .getLiveTelemetry()
       .then((t) => {
@@ -30,16 +47,26 @@ export function Navbar({ darkMode, onToggleTheme, sessionRevoked = false }: Navb
       .catch(() => {});
     return () => {
       mounted = false;
+      window.removeEventListener(WALLET_SYNC_EVENT, onWalletSync);
     };
   }, []);
 
   async function handleConnect() {
     setNotice(null);
+    if (walletAddr) {
+      navigator.clipboard?.writeText(walletAddr);
+      setNotice(`Copied connected wallet address: ${walletAddr}`);
+      setTimeout(() => setNotice(null), 2600);
+      return;
+    }
     try {
       const res = await connectWallet();
       setWalletAddr(res.address);
-      if (res.chainId !== AEVUM_NETWORK.chainIdDec) {
+      if (res.mode === "browser" && res.chainId !== AEVUM_NETWORK.chainIdDec) {
         await switchOrAddAevumNetwork();
+      } else if (res.mode === "embedded") {
+        setNotice(`Connected built-in demo wallet (${shortAddr(res.address)}) — no browser extension required.`);
+        setTimeout(() => setNotice(null), 3500);
       }
     } catch (e: unknown) {
       setNotice((e as Error).message);

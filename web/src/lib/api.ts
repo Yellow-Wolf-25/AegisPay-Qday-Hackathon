@@ -1,23 +1,24 @@
-export const ENGINE_URL =
-  process.env.NEXT_PUBLIC_ENGINE_URL || "http://127.0.0.1:8402";
+const CONFIGURED_ENV_URL = process.env.NEXT_PUBLIC_ENGINE_URL || "";
+
+// Ignore dead legacy Render placeholder so Vercel always uses same-origin Next.js /api/* routes
+function isUsableExternalEngine(url: string): boolean {
+  if (!url) return false;
+  if (url.includes("aegispay-rust-engine.onrender.com")) return false;
+  return true;
+}
+
+export const ENGINE_URL = isUsableExternalEngine(CONFIGURED_ENV_URL)
+  ? CONFIGURED_ENV_URL
+  : "/api";
 
 export function resolveEngineBaseUrl(): string {
-  if (process.env.NEXT_PUBLIC_ENGINE_URL) {
-    return process.env.NEXT_PUBLIC_ENGINE_URL;
+  if (isUsableExternalEngine(CONFIGURED_ENV_URL)) {
+    return CONFIGURED_ENV_URL;
   }
   if (typeof window !== "undefined") {
-    const h = window.location.hostname;
-    if (
-      h === "localhost" ||
-      h === "127.0.0.1" ||
-      h.startsWith("192.168.") ||
-      h.startsWith("10.") ||
-      h.startsWith("100.")
-    ) {
-      return "";
-    }
+    return "";
   }
-  return "http://127.0.0.1:8402";
+  return process.env.ENGINE_INTERNAL_URL || "http://127.0.0.1:3000";
 }
 
 export function humanizeCopy(text: string): string {
@@ -26,12 +27,14 @@ export function humanizeCopy(text: string): string {
     .replace(/SECURITY INTERCEPT \(([^)]+)\):/gi, "Blocked safely:")
     .replace(/PromptInjectionQuarantined/g, "suspicious hidden instructions")
     .replace(/UnverifiedPayee/g, "unapproved vendor")
+    .replace(/PayeeNotVerified/g, "unapproved vendor")
     .replace(/SessionRevoked/g, "auto-pay is paused")
     .replace(/ExceedsPerTxLimit/g, "above per-bill limit")
     .replace(/ExceedsTotalSessionBudget/g, "above daily allowance")
     .replace(/non-custodial ERC-5564 stealth meta-address/gi, "private receiving account")
     .replace(/ERC-5564 stealth/gi, "private one-time")
     .replace(/one-time stealth locker/gi, "private one-time account")
+    .replace(/1-time stealth locker/gi, "private one-time account")
     .replace(/stealth locker/gi, "private account")
     .replace(/stealth address/gi, "private one-time account")
     .replace(/via x402/gi, "automatically")
@@ -211,6 +214,7 @@ export interface ScannedStealthMatch {
 }
 
 const LOCAL_STEALTH_VAULT_KEY = "aegispay-local-stealth-keys-v1";
+const SESSION_SNAPSHOT_KEY = "aegispay-serverless-snapshot-v1";
 
 export function saveLocalStealthKeys(handle: string, bundle: StealthKeyBundle): void {
   if (typeof window === "undefined") return;
@@ -220,7 +224,7 @@ export function saveLocalStealthKeys(handle: string, bundle: StealthKeyBundle): 
     map[handle.toLowerCase()] = bundle;
     window.localStorage.setItem(LOCAL_STEALTH_VAULT_KEY, JSON.stringify(map));
   } catch {
-    // Ignore storage quota errors in private browsing
+    // Ignore storage quota errors
   }
 }
 
@@ -236,16 +240,65 @@ export function getLocalStealthKeys(handle: string): StealthKeyBundle | null {
   }
 }
 
+function getSavedSnapshot(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(SESSION_SNAPSHOT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeSnapshot(snap: string | null): void {
+  if (!snap || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SESSION_SNAPSHOT_KEY, snap);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const base = resolveEngineBaseUrl();
-  const res = await fetch(`${base}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-    cache: "no-store",
-  });
+  const method = (init?.method || "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (method !== "GET" && method !== "HEAD") {
+    headers["Content-Type"] = "application/json";
+  }
+  const snap = getSavedSnapshot();
+  if (snap) {
+    headers["x-aegis-snapshot"] = snap;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        ...headers,
+        ...((init?.headers as Record<string, string>) || {}),
+      },
+      cache: "no-store",
+    });
+  } catch {
+    // Automatic fallback to same-origin /api/* if an external engine URL was unreachable
+    if (base !== "") {
+      res = await fetch(path, {
+        ...init,
+        headers: {
+          ...headers,
+          ...((init?.headers as Record<string, string>) || {}),
+        },
+        cache: "no-store",
+      });
+    } else {
+      throw new Error("Network request failed.");
+    }
+  }
+
+  const nextSnap = res.headers.get("x-aegis-snapshot");
+  if (nextSnap) storeSnapshot(nextSnap);
+
   const data = await res.json();
   if (!res.ok) {
     throw new Error(humanizeCopy(data.error || data.message || `Request failed (${res.status})`));

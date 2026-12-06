@@ -33,9 +33,12 @@ import {
 import {
   AEVUM_NETWORK,
   connectWallet,
+  getSavedWalletSession,
   shortAddr,
   switchOrAddAevumNetwork,
+  WALLET_SYNC_EVENT,
   watchTusd8Asset,
+  type ConnectedWalletSession,
 } from "@/lib/aevum";
 import { useTheme } from "@/lib/theme";
 import { AegisLogo } from "./AegisLogo";
@@ -178,8 +181,16 @@ export function Dashboard() {
   }, []);
 
   useEffect(() => {
+    const saved = getSavedWalletSession();
+    if (saved) setWalletAddr(saved.address);
+    const onWalletSync = (e: Event) => {
+      const next = (e as CustomEvent<ConnectedWalletSession | null>).detail;
+      setWalletAddr(next?.address || null);
+    };
+    window.addEventListener(WALLET_SYNC_EVENT, onWalletSync);
     refresh();
     return () => {
+      window.removeEventListener(WALLET_SYNC_EVENT, onWalletSync);
       streamCancelRef.current = true;
       if (schedTimerRef.current) clearInterval(schedTimerRef.current);
     };
@@ -199,11 +210,21 @@ export function Dashboard() {
   }
 
   async function handleConnectWallet() {
+    if (walletAddr) {
+      navigator.clipboard?.writeText(walletAddr);
+      setBanner({ text: `Copied wallet address: ${walletAddr}`, tone: "info" });
+      return;
+    }
     try {
       const res = await connectWallet();
       setWalletAddr(res.address);
-      if (res.chainId !== AEVUM_NETWORK.chainIdDec) {
+      if (res.mode === "browser" && res.chainId !== AEVUM_NETWORK.chainIdDec) {
         await switchOrAddAevumNetwork();
+      } else if (res.mode === "embedded") {
+        setBanner({
+          text: `Connected built-in demo wallet (${shortAddr(res.address)}) — ready to test without MetaMask.`,
+          tone: "success",
+        });
       }
     } catch (e: unknown) {
       setBanner({ text: (e as Error).message, tone: "danger" });
@@ -1439,8 +1460,8 @@ export function Dashboard() {
                       <button
                         onClick={() =>
                           switchOrAddAevumNetwork()
-                            .then(() =>
-                              setBanner({ text: "Added QDay network to your wallet.", tone: "success" })
+                            .then((msg) =>
+                              setBanner({ text: msg, tone: "success" })
                             )
                             .catch((e: Error) => setBanner({ text: e.message, tone: "danger" }))
                         }
@@ -1451,9 +1472,11 @@ export function Dashboard() {
                       </button>
                       <button
                         onClick={() =>
-                          watchTusd8Asset().catch((e: Error) =>
-                            setBanner({ text: e.message, tone: "danger" })
-                          )
+                          watchTusd8Asset()
+                            .then((msg) => setBanner({ text: msg, tone: "success" }))
+                            .catch((e: Error) =>
+                              setBanner({ text: e.message, tone: "danger" })
+                            )
                         }
                         className="btn-outline flex w-full items-center justify-between px-3.5 py-2.5 text-xs cursor-pointer"
                       >

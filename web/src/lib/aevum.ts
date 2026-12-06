@@ -1,3 +1,5 @@
+import { generateRandomPrivateKey, privateKeyToAddress } from "./crypto";
+
 export const AEVUM_NETWORK = {
   chainIdHex: "0xABE5",
   chainIdDec: 44005,
@@ -22,6 +24,18 @@ export const AEVUM_NETWORK = {
   },
 };
 
+export type WalletMode = "browser" | "embedded";
+
+export interface ConnectedWalletSession {
+  address: string;
+  chainId: number;
+  mode: WalletMode;
+}
+
+const EMBEDDED_WALLET_KEY = "aegispay-embedded-wallet-v1";
+const ACTIVE_SESSION_KEY = "aegispay-active-wallet-v1";
+export const WALLET_SYNC_EVENT = "aegispay-wallet-sync";
+
 interface EthereumProvider {
   request: (args: { method: string; params?: unknown[] | Record<string, unknown> }) => Promise<unknown>;
   on?: (event: string, cb: (...args: unknown[]) => void) => void;
@@ -33,32 +47,110 @@ function getEthereum(): EthereumProvider | null {
   return w.ethereum ?? null;
 }
 
-export async function connectWallet(): Promise<{ address: string; chainId: number }> {
-  const eth = getEthereum();
-  if (!eth) {
-    throw new Error("No EVM wallet detected. Install MetaMask or Rabby, or continue in AegisPay Testnet Demo Mode.");
+function getOrCreateEmbeddedWallet(): { privateKey: string; address: string } {
+  if (typeof window === "undefined") {
+    const pk = "0x00000000000000000000000000000000000000000000000000000000000b0b01";
+    return { privateKey: pk, address: privateKeyToAddress(pk) };
   }
-  const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
-  if (!accounts || accounts.length === 0) {
-    throw new Error("Wallet connection was rejected.");
+  try {
+    const raw = window.localStorage.getItem(EMBEDDED_WALLET_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { privateKey: string; address: string };
+      if (parsed?.privateKey && parsed?.address) return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
   }
-  const chainHex = (await eth.request({ method: "eth_chainId" })) as string;
-  return {
-    address: accounts[0],
-    chainId: parseInt(chainHex, 16),
-  };
+  const privateKey = generateRandomPrivateKey();
+  const address = privateKeyToAddress(privateKey);
+  const bundle = { privateKey, address };
+  try {
+    window.localStorage.setItem(EMBEDDED_WALLET_KEY, JSON.stringify(bundle));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return bundle;
 }
 
-export async function switchOrAddAevumNetwork(): Promise<void> {
+function saveAndBroadcastWallet(session: ConnectedWalletSession | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (session) {
+      window.localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+    } else {
+      window.localStorage.removeItem(ACTIVE_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent<ConnectedWalletSession | null>(WALLET_SYNC_EVENT, { detail: session }));
+}
+
+export function getSavedWalletSession(): ConnectedWalletSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ConnectedWalletSession;
+    return parsed?.address ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function connectWallet(): Promise<ConnectedWalletSession> {
+  const eth = getEthereum();
+  if (eth) {
+    try {
+      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
+      if (accounts && accounts.length > 0) {
+        const chainHex = (await eth.request({ method: "eth_chainId" })) as string;
+        const session: ConnectedWalletSession = {
+          address: accounts[0],
+          chainId: parseInt(chainHex, 16) || AEVUM_NETWORK.chainIdDec,
+          mode: "browser",
+        };
+        saveAndBroadcastWallet(session);
+        return session;
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: number })?.code;
+      // Only surface explicit user-rejection (4001); otherwise fall back to built-in demo wallet
+      if (code === 4001) {
+        throw new Error("Wallet connection was cancelled.");
+      }
+    }
+  }
+
+  // Built-in non-custodial QDay Demo Wallet fallback when user has no browser extension installed
+  const embedded = getOrCreateEmbeddedWallet();
+  const session: ConnectedWalletSession = {
+    address: embedded.address,
+    chainId: AEVUM_NETWORK.chainIdDec,
+    mode: "embedded",
+  };
+  saveAndBroadcastWallet(session);
+  return session;
+}
+
+export async function switchOrAddAevumNetwork(): Promise<string> {
   const eth = getEthereum();
   if (!eth) {
-    throw new Error("No browser wallet found. Install MetaMask or Rabby to add QDay Aevum Testnet.");
+    const embedded = getOrCreateEmbeddedWallet();
+    const session: ConnectedWalletSession = {
+      address: embedded.address,
+      chainId: AEVUM_NETWORK.chainIdDec,
+      mode: "embedded",
+    };
+    saveAndBroadcastWallet(session);
+    return `Connected built-in demo wallet (${shortAddr(embedded.address)}) on QDay Network.`;
   }
   try {
     await eth.request({
       method: "wallet_switchEthereumChain",
       params: [{ chainId: AEVUM_NETWORK.chainIdHex }],
     });
+    return "Switched browser wallet to QDay Aevum Network (44005).";
   } catch (err: unknown) {
     const code = (err as { code?: number })?.code;
     if (code === 4902 || code === -32603) {
@@ -74,15 +166,23 @@ export async function switchOrAddAevumNetwork(): Promise<void> {
           },
         ],
       });
-    } else {
-      throw err;
+      return "Added QDay Aevum Network (44005) to your browser wallet.";
     }
+    throw err;
   }
 }
 
-export async function watchTusd8Asset(): Promise<void> {
+export async function watchTusd8Asset(): Promise<string> {
   const eth = getEthereum();
-  if (!eth) throw new Error("No browser wallet detected.");
+  if (!eth) {
+    const embedded = getOrCreateEmbeddedWallet();
+    saveAndBroadcastWallet({
+      address: embedded.address,
+      chainId: AEVUM_NETWORK.chainIdDec,
+      mode: "embedded",
+    });
+    return `Digital Dollars (${AEVUM_NETWORK.tusd8.symbol}) enabled in built-in demo wallet ${shortAddr(embedded.address)}.`;
+  }
   await eth.request({
     method: "wallet_watchAsset",
     params: {
@@ -94,6 +194,7 @@ export async function watchTusd8Asset(): Promise<void> {
       },
     },
   });
+  return "Added Digital Dollars (tUSD8) to your browser wallet.";
 }
 
 export function shortAddr(addr: string): string {
