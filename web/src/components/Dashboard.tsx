@@ -160,6 +160,7 @@ export function Dashboard() {
   const [expiryHours, setExpiryHours] = useState(24);
   const [requireCop, setRequireCop] = useState(true);
   const [policyBusy, setPolicyBusy] = useState(false);
+  const [busyQueueId, setBusyQueueId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: "info" | "danger" | "success" } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -395,18 +396,42 @@ export function Dashboard() {
   }
 
   async function handleApprove(id: number) {
-    await api.approveQueued(id);
-    await refresh();
-    setBanner({
-      text: `Bill #${id} approved and paid privately.`,
-      tone: "success",
-    });
+    if (busyQueueId !== null) return;
+    setBusyQueueId(id);
+    setBanner(null);
+    try {
+      await api.approveQueued(id);
+      await refresh();
+      setBanner({
+        text: `Bill #${id} approved and paid privately.`,
+        tone: "success",
+      });
+    } catch (e: unknown) {
+      setBanner({ text: (e as Error).message, tone: "danger" });
+    } finally {
+      setBusyQueueId(null);
+    }
   }
 
   async function handleReject(id: number) {
-    await api.rejectQueued(id);
-    await refresh();
-    setBanner({ text: `Bill #${id} declined. No money was sent.`, tone: "info" });
+    if (busyQueueId !== null) return;
+    setBusyQueueId(id);
+    setBanner(null);
+    try {
+      await api.rejectQueued(id);
+      await refresh();
+      setBanner({ text: `Bill #${id} declined. No money was sent.`, tone: "info" });
+    } catch (e: unknown) {
+      setBanner({ text: (e as Error).message, tone: "danger" });
+    } finally {
+      setBusyQueueId(null);
+    }
+  }
+
+  function sanitizeCsvCell(val: string | number): string {
+    const raw = String(val ?? "");
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
   }
 
   function exportAuditCsv() {
@@ -422,14 +447,14 @@ export function Dashboard() {
       "ReceiptURL",
     ];
     const rows = state.auditLog.map((e) => [
-      e.id,
-      new Date(e.timestamp * 1000).toISOString(),
-      friendlyEventLabel(e.eventType),
-      e.payeeHandle,
-      e.amountDisplay,
-      `"${e.title.replace(/"/g, '""')}"`,
-      `"${e.detail.replace(/"/g, '""')}"`,
-      e.explorerUrl || "",
+      sanitizeCsvCell(e.id),
+      sanitizeCsvCell(new Date(e.timestamp * 1000).toISOString()),
+      sanitizeCsvCell(friendlyEventLabel(e.eventType)),
+      sanitizeCsvCell(e.payeeHandle),
+      sanitizeCsvCell(e.amountDisplay),
+      sanitizeCsvCell(e.title),
+      sanitizeCsvCell(e.detail),
+      sanitizeCsvCell(e.explorerUrl || ""),
     ]);
     const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -577,6 +602,7 @@ export function Dashboard() {
             </button>
             <button
               onClick={toggleTheme}
+              aria-label="Toggle appearance"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-stone-300 hover:bg-white/10 cursor-pointer"
               title="Switch appearance"
             >
@@ -607,6 +633,7 @@ export function Dashboard() {
             </button>
             <button
               onClick={toggleTheme}
+              aria-label="Toggle appearance"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-stone-200 cursor-pointer"
             >
               {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -1354,15 +1381,17 @@ export function Dashboard() {
                               <div className="inline-flex items-center gap-2">
                                 <button
                                   onClick={() => handleReject(item.id)}
+                                  disabled={busyQueueId !== null}
                                   className="btn-outline px-3 py-1.5 text-xs cursor-pointer"
                                 >
-                                  Decline
+                                  {busyQueueId === item.id ? "Working..." : "Decline"}
                                 </button>
                                 <button
                                   onClick={() => handleApprove(item.id)}
+                                  disabled={busyQueueId !== null}
                                   className="btn-ink px-3.5 py-1.5 text-xs cursor-pointer"
                                 >
-                                  Approve &amp; Pay
+                                  {busyQueueId === item.id ? "Paying..." : "Approve & Pay"}
                                 </button>
                               </div>
                             ) : (

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { ArrowLeft, ExternalLink, ShieldCheck, Lock } from "lucide-react";
+import { ArrowLeft, ExternalLink, ShieldCheck, AlertTriangle, Lock } from "lucide-react";
 import { api, type CopilotResult, type PayeeRecord } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { Navbar } from "@/components/Navbar";
@@ -21,9 +21,14 @@ const AMOUNT_PRESETS = [
 export default function ShareablePayLinkPage() {
   const { darkMode, toggleTheme } = useTheme();
   const params = useParams();
-  const handle = String(params?.handle || "acme-cloud");
+  const handle = String(params?.handle || "acme-cloud")
+    .trim()
+    .replace(/^@/, "")
+    .toLowerCase();
 
+  const [loadingPayee, setLoadingPayee] = useState(true);
   const [payee, setPayee] = useState<PayeeRecord | null>(null);
+  const [sessionRevoked, setSessionRevoked] = useState(false);
   const [amount, setAmount] = useState("25.00");
   const [memo, setMemo] = useState("Monthly cloud hosting invoice");
   const [busy, setBusy] = useState(false);
@@ -31,21 +36,27 @@ export default function ShareablePayLinkPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoadingPayee(true);
     api
       .getState()
       .then((st) => {
-        const found = st.payees.find((p) => p.handle.toLowerCase() === handle.toLowerCase());
+        const found = st.payees.find((p) => p.handle.toLowerCase() === handle);
         setPayee(found || null);
+        setSessionRevoked(Boolean(st.session?.revoked));
       })
-      .catch(() => setError("Server is offline — make sure the backend service is running."));
+      .catch(() => setError("Server is offline — make sure the backend service is running."))
+      .finally(() => setLoadingPayee(false));
   }, [handle]);
+
+  const isVerifiedPayee = Boolean(payee && payee.active && payee.verified);
 
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
+    if (!isVerifiedPayee) return;
     setBusy(true);
     setError(null);
     try {
-      const invoiceText = `INVOICE #INV-LINK-${Date.now().toString().slice(-4)}\nVendor: ${handle}\nAmount Due: ${amount} tUSD8\nMemo: ${memo}`;
+      const invoiceText = `INVOICE #INV-LINK-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}\nVendor: ${handle}\nAmount Due: ${amount} tUSD8\nMemo: ${memo}`;
       const res = await api.processInvoice(invoiceText);
       setResult(res);
     } catch (err: unknown) {
@@ -57,7 +68,7 @@ export default function ShareablePayLinkPage() {
 
   return (
     <div className="min-h-screen pb-20">
-      <Navbar darkMode={darkMode} onToggleTheme={toggleTheme} />
+      <Navbar darkMode={darkMode} onToggleTheme={toggleTheme} sessionRevoked={sessionRevoked} />
 
       <main className="mx-auto max-w-5xl px-4 pt-8 sm:px-6 sm:pt-12">
         <Link
@@ -75,18 +86,22 @@ export default function ShareablePayLinkPage() {
             style={{ backgroundColor: "var(--rail-bg)", color: "var(--rail-text)" }}
           >
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <AegisLogo size={26} inverted />
                   <span className="text-xs font-medium text-stone-300">Payment Request</span>
                 </div>
-                {payee?.verified !== false ? (
+                {loadingPayee ? (
+                  <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-stone-300">
+                    Checking Vendor...
+                  </span>
+                ) : isVerifiedPayee ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
                     <ShieldCheck className="h-3 w-3" /> Verified Vendor
                   </span>
                 ) : (
-                  <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                    Unverified
+                  <span className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-red-300">
+                    <AlertTriangle className="h-3 w-3" /> Unapproved Sender
                   </span>
                 )}
               </div>
@@ -94,7 +109,11 @@ export default function ShareablePayLinkPage() {
               <div className="mt-8">
                 <p className="text-xs text-stone-400">Pay to</p>
                 <h1 className="font-display mt-1 text-xl font-bold text-white">
-                  {payee ? payee.displayName : "Acme Cloud Infrastructure Inc."}
+                  {loadingPayee
+                    ? "Verifying recipient..."
+                    : isVerifiedPayee && payee
+                    ? payee.displayName
+                    : `Unregistered Handle (@${handle})`}
                 </h1>
                 <p className="mt-0.5 font-mono text-xs text-[#e5b84b]">@{handle}</p>
 
@@ -111,7 +130,9 @@ export default function ShareablePayLinkPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-stone-400">Privacy Protection</span>
-                  <span className="text-emerald-300">Private One-Time Account</span>
+                  <span className={isVerifiedPayee ? "text-emerald-300" : "text-stone-400"}>
+                    {isVerifiedPayee ? "Private One-Time Account" : "Unavailable (Unapproved)"}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-stone-400">Transfer Fee</span>
@@ -126,7 +147,7 @@ export default function ShareablePayLinkPage() {
                   value={
                     typeof window !== "undefined"
                       ? window.location.href
-                      : `https://aegispay.io/pay/${handle}`
+                      : `https://aegispay-qday-hackathon-web.vercel.app/pay/${handle}`
                   }
                   size={64}
                 />
@@ -152,8 +173,32 @@ export default function ShareablePayLinkPage() {
               <Lock className="h-4 w-4" style={{ color: "var(--accent)" }} />
             </div>
 
+            {!loadingPayee && !isVerifiedPayee && (
+              <div
+                className="mt-5 rounded-xl border p-4 text-xs leading-relaxed"
+                style={{
+                  backgroundColor: "var(--status-err-bg)",
+                  borderColor: "var(--status-err-border)",
+                  color: "var(--status-err-text)",
+                }}
+              >
+                <p className="font-semibold">Unapproved Vendor (@{handle})</p>
+                <p className="mt-1">
+                  This username is not on your Approved Vendors list, so AegisPay blocks automatic payments to protect your account from impersonators. Add{" "}
+                  <code className="font-mono">@{handle}</code> in{" "}
+                  <Link href="/app" className="font-semibold underline">
+                    Vendors &amp; Inbox
+                  </Link>{" "}
+                  first if you trust this business.
+                </p>
+              </div>
+            )}
+
             <div className="mt-5">
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              <label
+                className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
                 Quick Sample Amounts
               </label>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -201,10 +246,16 @@ export default function ShareablePayLinkPage() {
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || loadingPayee || !isVerifiedPayee}
                 className="btn-ink w-full py-3 text-sm cursor-pointer"
               >
-                {busy ? "Sending Payment..." : `Pay $${amount} Now`}
+                {loadingPayee
+                  ? "Checking Vendor..."
+                  : !isVerifiedPayee
+                  ? "Blocked — Unapproved Vendor"
+                  : busy
+                  ? "Sending Payment..."
+                  : `Pay $${amount} Now`}
               </button>
             </form>
 

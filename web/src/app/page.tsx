@@ -146,7 +146,7 @@ export default function HomePage() {
   const activeDemo = HERO_DEMOS[heroIdx];
 
   function copyText(id: string, text: string) {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedKey(id);
     setTimeout(() => setCopiedKey(null), 1600);
   }
@@ -203,7 +203,7 @@ export default function HomePage() {
         >
           <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-10">
             {/* Left 6 Cols */}
-            <div className="lg:col-span-6">
+            <div className="min-w-0 lg:col-span-6">
               <span className="pill-gold">
                 <Sparkles className="h-3.5 w-3.5" />
                 Automated Bill Pay · Built-In Business Privacy
@@ -276,7 +276,7 @@ export default function HomePage() {
             </div>
 
             {/* Right 6 Cols: Interactive Bill-Pay Simulator */}
-            <div className="lg:col-span-6">
+            <div className="min-w-0 lg:col-span-6">
               <div className="aegis-elevated overflow-hidden">
                 <div
                   className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
@@ -476,7 +476,7 @@ export default function HomePage() {
 
           <div className="mt-12 grid gap-6 lg:grid-cols-12">
             {/* BENTO 1 (7 cols): Spending Limits */}
-            <div className="aegis-bento flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
+            <div className="aegis-bento min-w-0 flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="pill-gold">
@@ -533,7 +533,7 @@ export default function HomePage() {
             </div>
 
             {/* BENTO 2 (5 cols): Approved Vendors */}
-            <div className="aegis-bento flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
+            <div className="aegis-bento min-w-0 flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
               <div>
                 <span className="pill-gold">
                   <ShieldCheck className="h-3.5 w-3.5" /> Scam Protection
@@ -586,7 +586,7 @@ export default function HomePage() {
             </div>
 
             {/* BENTO 3 (5 cols): Private Payouts */}
-            <div className="aegis-bento flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
+            <div className="aegis-bento min-w-0 flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
               <div>
                 <span className="pill-gold">
                   <Lock className="h-3.5 w-3.5" /> Business Privacy
@@ -624,7 +624,7 @@ export default function HomePage() {
             </div>
 
             {/* BENTO 4 (7 cols): Clean Bookkeeping & Accountant View */}
-            <div className="aegis-console flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
+            <div className="aegis-console min-w-0 flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e5b84b]/30 bg-[#e5b84b]/15 px-3 py-1 text-xs font-semibold text-[#e5b84b]">
@@ -774,7 +774,7 @@ export default function HomePage() {
             {VERIFIED_COMPONENTS.map((c) => (
               <div
                 key={c.name}
-                className="aegis-surface flex flex-col justify-between gap-4 p-5"
+                className="aegis-surface min-w-0 flex flex-col justify-between gap-4 p-5"
               >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -790,7 +790,7 @@ export default function HomePage() {
                   className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"
                   style={{ borderColor: "var(--border-hairline)" }}
                 >
-                  <code className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                  <code className="min-w-0 break-all font-mono text-xs" style={{ color: "var(--text-muted)" }}>
                     {c.address}
                   </code>
                   <div className="flex items-center gap-1.5">

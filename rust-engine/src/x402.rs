@@ -38,6 +38,7 @@ sol! {
         uint256 amount;
         bytes32 invoiceRef;
         bytes32 nonce;
+        uint64 validAfter;
         uint64 validBefore;
         bool isStealth;
         bytes32 ephemeralPubKeyHash;

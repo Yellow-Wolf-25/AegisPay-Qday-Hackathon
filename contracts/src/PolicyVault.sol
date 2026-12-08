@@ -23,7 +23,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
     );
 
     bytes32 public constant QUEUE_AUTH_TYPEHASH = keccak256(
-        "QueueAuthorization(address sessionSigner,bytes32 payeeHandleHash,address recipient,uint256 amount,bytes32 invoiceRef,bytes32 nonce,uint64 validBefore,bool isStealth,bytes32 ephemeralPubKeyHash,bytes32 metadataHash)"
+        "QueueAuthorization(address sessionSigner,bytes32 payeeHandleHash,address recipient,uint256 amount,bytes32 invoiceRef,bytes32 nonce,uint64 validAfter,uint64 validBefore,bool isStealth,bytes32 ephemeralPubKeyHash,bytes32 metadataHash)"
     );
 
     struct SessionPolicy {
@@ -82,6 +82,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
 
     mapping(address => SessionPolicy) public sessions;
     mapping(bytes32 => bool) public usedNonces;
+    mapping(bytes32 => bool) public settledInvoices;
     mapping(uint256 => QueuedPayment) private _queuedPayments;
     uint256 public nextQueueId = 1;
 
@@ -94,6 +95,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
     error AuthorizationNotYetValid();
     error AuthorizationExpired();
     error NonceAlreadyUsed(bytes32 nonce);
+    error DuplicateInvoice(bytes32 payeeHandleHash, bytes32 invoiceRef);
     error InvalidSignature();
     error UnauthorizedFacilitator();
     error ExceedsPerTxLimit(uint256 amount, uint256 limit);
@@ -156,7 +158,8 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
         if (
             tokenAddress == address(0) ||
             payeeRegistryAddress == address(0) ||
-            stealthAnnouncerAddress == address(0)
+            stealthAnnouncerAddress == address(0) ||
+            initialFacilitator == address(0)
         ) {
             revert ZeroAddress();
         }
@@ -188,8 +191,9 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
         emit VaultWithdrawn(to, amount);
     }
 
-    /// @notice Set or clear the trusted facilitator address (e.g. AegisPay Rust Operator).
+    /// @notice Set the trusted facilitator address (e.g. AegisPay Rust Operator).
     function setTrustedFacilitator(address facilitator) external onlyOwner {
+        if (facilitator == address(0)) revert ZeroAddress();
         trustedFacilitator = facilitator;
         emit TrustedFacilitatorUpdated(facilitator);
     }
@@ -246,6 +250,8 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
         if (block.timestamp < auth.validAfter) revert AuthorizationNotYetValid();
         if (block.timestamp > auth.validBefore) revert AuthorizationExpired();
         if (usedNonces[auth.nonce]) revert NonceAlreadyUsed(auth.nonce);
+        bytes32 invoiceKey = keccak256(abi.encode(auth.payeeHandleHash, auth.invoiceRef));
+        if (settledInvoices[invoiceKey]) revert DuplicateInvoice(auth.payeeHandleHash, auth.invoiceRef);
 
         // 2. Validate session key status & guardrails
         SessionPolicy storage s = sessions[auth.sessionSigner];
@@ -269,7 +275,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
 
         // 5. Enforce Confirmation of Payee & stealth safety
         if (auth.isStealth) {
-            if (trustedFacilitator != address(0) && msg.sender != trustedFacilitator) {
+            if (msg.sender != trustedFacilitator) {
                 revert UnauthorizedFacilitator();
             }
             if (
@@ -303,6 +309,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
 
         // 7. Effects BEFORE Interactions (CEI)
         usedNonces[auth.nonce] = true;
+        settledInvoices[invoiceKey] = true;
         s.spent += auth.amount;
 
         // 8. Interactions: transfer tUSD8 and emit stealth announcement if stealth
@@ -467,6 +474,7 @@ contract PolicyVault is Ownable, ReentrancyGuard, EIP712 {
                 auth.amount,
                 auth.invoiceRef,
                 auth.nonce,
+                auth.validAfter,
                 auth.validBefore,
                 auth.isStealth,
                 keccak256(auth.ephemeralPubKey),

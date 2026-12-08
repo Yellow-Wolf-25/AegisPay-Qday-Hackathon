@@ -52,12 +52,12 @@ function keccakF1600(s: bigint[]): void {
 }
 
 export function keccak256Bytes(input: Uint8Array): Uint8Array {
-  const rate = 136; // (1600 - 512) / 8
+  const rate = 136;
   const s = new Array<bigint>(25).fill(0n);
   const paddedLen = Math.ceil((input.length + 1) / rate) * rate;
   const buf = new Uint8Array(paddedLen);
   buf.set(input);
-  buf[input.length] = 0x01; // Original Keccak-256 domain padding (Ethereum standard)
+  buf[input.length] = 0x01;
   buf[paddedLen - 1] |= 0x80;
 
   for (let offset = 0; offset < paddedLen; offset += rate) {
@@ -124,9 +124,6 @@ export function checksumAddress(addrHex: string): string {
   return out;
 }
 
-// ============================================================================
-// secp256k1 Elliptic Curve Arithmetic (Exact BigInt Field & Group Operations)
-// ============================================================================
 const P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
 const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const GX = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
@@ -227,6 +224,9 @@ export function decodePubKey(hexStr: string): Point {
   if (bytes.length === 65 && bytes[0] === 0x04) {
     const x = bytesToBigint(bytes.slice(1, 33));
     const y = bytesToBigint(bytes.slice(33, 65));
+    if (x <= 0n || x >= P || y <= 0n || y >= P) {
+      throw new Error("Uncompressed public key coordinates out of range");
+    }
     if (mod(y * y) !== mod(modPow(x, 3n) + 7n)) {
       throw new Error("Uncompressed point not on curve");
     }
@@ -268,7 +268,6 @@ export function generateRandomPrivateKey(): string {
   }
 }
 
-// Deterministic recoverable ECDSA signature (65-byte Ethereum [r || s || v(27/28)])
 export function signDigestRecoverable(digest32: Uint8Array, privKeyHex: string): string {
   const d = bytesToBigint(hexToBytes(privKeyHex));
   if (d <= 0n || d >= N) throw new Error("Invalid signing key");
@@ -291,7 +290,6 @@ export function signDigestRecoverable(digest32: Uint8Array, privKeyHex: string):
     let recId = Number(R.y & 1n);
     if (R.x >= N) recId |= 2;
 
-    // EIP-2 low-S normalization
     if (s > N / 2n) {
       s = N - s;
       recId ^= 1;
@@ -300,15 +298,12 @@ export function signDigestRecoverable(digest32: Uint8Array, privKeyHex: string):
     const sig = new Uint8Array(65);
     sig.set(bigintTo32Bytes(r), 0);
     sig.set(bigintTo32Bytes(s), 32);
-    sig[64] = recId + 27;
+    sig[64] = (recId & 1) + 27;
     return "0x" + bytesToHex(sig);
   }
   throw new Error("Failed to sign digest");
 }
 
-// ============================================================================
-// ERC-5564 Stealth Address & Read-Only View-Key Operations
-// ============================================================================
 export interface StealthBundle {
   spendingPrivKey: string;
   spendingPubKey: string;
@@ -332,12 +327,12 @@ export function generateStealthBundle(): StealthBundle {
 }
 
 export function deriveDemoStealthBundle(seedLabel: string): StealthBundle {
-  const spendSeed = keccak256Bytes(utf8ToBytes(`aegispay:spend:${seedLabel}`));
-  const viewSeed = keccak256Bytes(utf8ToBytes(`aegispay:view:${seedLabel}`));
-  const spendPriv = "0x" + bytesToHex(spendSeed);
-  const viewPriv = "0x" + bytesToHex(viewSeed);
-  const spendPt = pointMul({ x: GX, y: GY }, bytesToBigint(spendSeed));
-  const viewPt = pointMul({ x: GX, y: GY }, bytesToBigint(viewSeed));
+  const spendScalar = mod(bytesToBigint(keccak256Bytes(utf8ToBytes(`aegispay:spend:${seedLabel}`))), N) || 1n;
+  const viewScalar = mod(bytesToBigint(keccak256Bytes(utf8ToBytes(`aegispay:view:${seedLabel}`))), N) || 1n;
+  const spendPriv = "0x" + bytesToHex(bigintTo32Bytes(spendScalar));
+  const viewPriv = "0x" + bytesToHex(bigintTo32Bytes(viewScalar));
+  const spendPt = pointMul({ x: GX, y: GY }, spendScalar);
+  const viewPt = pointMul({ x: GX, y: GY }, viewScalar);
   return {
     spendingPrivKey: spendPriv,
     spendingPubKey: encodeCompressedPubKey(spendPt),
@@ -356,17 +351,15 @@ export function deriveStealthAddress(
   const spendPt = decodePubKey(spendingPubKeyHex);
   const viewPt = decodePubKey(viewingPubKeyHex);
   const ephemPriv = ephemeralPrivHex || generateRandomPrivateKey();
-  const r = bytesToBigint(hexToBytes(ephemPriv));
+  const r = mod(bytesToBigint(hexToBytes(ephemPriv)), N) || 1n;
   const ephemPt = pointMul({ x: GX, y: GY }, r);
 
-  // ECDH shared secret: S = r * V_pub (33-byte compressed SEC1)
   const sharedPt = pointMul(viewPt, r);
   const sharedCompressed = hexToBytes(encodeCompressedPubKey(sharedPt));
   const hBytes = keccak256Bytes(sharedCompressed);
   const viewTag = hBytes[0];
   const hScalar = mod(bytesToBigint(hBytes), N);
 
-  // P_stealth = M_pub + h * G
   const hG = pointMul({ x: GX, y: GY }, hScalar);
   const stealthPt = pointAdd(spendPt, hG);
   if (!stealthPt) throw new Error("Derived stealth point at infinity");
@@ -447,12 +440,10 @@ export function deriveStealthPrivateKey(
   };
 }
 
-// ============================================================================
-// EIP-712 PaymentAuthorization Signing (Matches PolicyVault.sol Byte-for-Byte)
-// ============================================================================
 function abiWordAddress(addr: string): Uint8Array {
   const out = new Uint8Array(32);
-  out.set(hexToBytes(addr.padStart(40, "0")), 12);
+  const clean = strip0x(addr.trim()).toLowerCase().padStart(40, "0");
+  out.set(hexToBytes(clean), 12);
   return out;
 }
 

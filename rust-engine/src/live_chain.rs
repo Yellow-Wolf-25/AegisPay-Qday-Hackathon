@@ -305,7 +305,7 @@ pub async fn broadcast_stealth_erc20_sweep(
     let url: reqwest::Url = config.rpc_url.parse().map_err(|e| format!("Invalid RPC URL: {e}"))?;
 
     let stealth_wallet = EthereumWallet::from(stealth_signer);
-    let stealth_provider = ProviderBuilder::new().wallet(stealth_wallet).connect_http(url);
+    let stealth_provider = ProviderBuilder::new().wallet(stealth_wallet).connect_http(url.clone());
     let token = ERC20TokenContract::new(token_addr, &stealth_provider);
 
     let on_chain_bal = token
@@ -315,6 +315,38 @@ pub async fn broadcast_stealth_erc20_sweep(
         .map_err(|e| format!("tUSD8 balance check failed: {e}"))?;
     if on_chain_bal.is_zero() {
         return Ok(None);
+    }
+
+    // Sponsor tQDAY native gas from facilitator wallet if the 1-time stealth EOA has 0 gas
+    let native_bal = stealth_provider
+        .get_balance(stealth_addr)
+        .await
+        .map_err(|e| format!("Stealth gas balance check failed: {e}"))?;
+    let gas_price = stealth_provider.get_gas_price().await.unwrap_or(1_000_000_000);
+    let min_gas_wei = U256::from(gas_price) * U256::from(80_000u64);
+    if native_bal < min_gas_wei {
+        let fac_pk = config
+            .facilitator_private_key
+            .as_deref()
+            .ok_or("Missing FACILITATOR_PRIVATE_KEY for gas sponsorship")?;
+        let fac_signer: PrivateKeySigner = fac_pk
+            .parse()
+            .map_err(|e| format!("Invalid facilitator key: {e}"))?;
+        let fac_provider = ProviderBuilder::new()
+            .wallet(EthereumWallet::from(fac_signer))
+            .connect_http(url);
+        let topup_tx = alloy::rpc::types::TransactionRequest::default()
+            .with_to(stealth_addr)
+            .with_value(min_gas_wei - native_bal);
+        use alloy::network::TransactionBuilder;
+        let topup_pending = fac_provider
+            .send_transaction(topup_tx)
+            .await
+            .map_err(|e| format!("Operator gas sponsorship top-up failed: {e}"))?;
+        let _ = topup_pending
+            .get_receipt()
+            .await
+            .map_err(|e| format!("Operator gas top-up receipt failed: {e}"))?;
     }
 
     let pending = token

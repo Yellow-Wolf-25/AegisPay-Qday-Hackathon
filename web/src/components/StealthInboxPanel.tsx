@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { QrCode, ExternalLink, Copy, Check, Plus } from "lucide-react";
+import { QrCode, ExternalLink, Copy, Check, Plus, Eye } from "lucide-react";
 import {
   api,
   getLocalStealthKeys,
@@ -13,7 +13,12 @@ import {
   type ScannedStealthMatch,
   type StealthKeyBundle,
 } from "@/lib/api";
-import { getSavedWalletSession, shortAddr, WALLET_SYNC_EVENT, type ConnectedWalletSession } from "@/lib/aevum";
+import {
+  getSavedWalletSession,
+  shortAddr,
+  WALLET_SYNC_EVENT,
+  type ConnectedWalletSession,
+} from "@/lib/aevum";
 
 interface StealthInboxPanelProps {
   state: EngineState;
@@ -36,11 +41,16 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
   const [auditorViewKey, setAuditorViewKey] = useState("");
   const [auditorSpendPub, setAuditorSpendPub] = useState("");
   const [scanMatches, setScanMatches] = useState<ScannedStealthMatch[] | null>(null);
+  const [isAuditorReadOnlyMode, setIsAuditorReadOnlyMode] = useState(false);
   const [scanBusy, setScanBusy] = useState(false);
 
   const [claimDest, setClaimDest] = useState(
     () => getSavedWalletSession()?.address || "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
   );
+  const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [copiedHandle, setCopiedHandle] = useState<string | null>(null);
+  const [qrPayee, setQrPayee] = useState<PayeeRecord | null>(null);
 
   useEffect(() => {
     const onSync = (e: Event) => {
@@ -50,10 +60,6 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
     window.addEventListener(WALLET_SYNC_EVENT, onSync);
     return () => window.removeEventListener(WALLET_SYNC_EVENT, onSync);
   }, []);
-  const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [copiedHandle, setCopiedHandle] = useState<string | null>(null);
-  const [qrPayee, setQrPayee] = useState<PayeeRecord | null>(null);
 
   const activePayee = state.payees.find((p) => p.handle === selectedPayeeHandle) || state.payees[0];
 
@@ -82,11 +88,15 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
         setFreshKeyBackup({ handle: cleanHandle, keys: res.stealthKeys });
       }
       setSelectedPayeeHandle(cleanHandle);
+      setScanMatches(null);
+      setIsAuditorReadOnlyMode(false);
       setNewHandle("");
       setNewDisplay("");
       setShowAddForm(false);
       await onRefresh();
-      setStatusMsg(`Added @${cleanHandle} to your approved vendors. Private receiving keys saved in this browser.`);
+      setStatusMsg(
+        `Added @${cleanHandle} to your approved vendors. Private receiving keys saved in this browser.`
+      );
     } catch (err: unknown) {
       setStatusMsg((err as Error).message);
     } finally {
@@ -109,7 +119,12 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
       }
       const res = await api.scanWithViewKey(viewPriv, spendPub);
       setScanMatches(res.matches);
-      setStatusMsg(`Checked private inbox: found ${res.count} payment(s).`);
+      setIsAuditorReadOnlyMode(useCustomAuditorKeys);
+      setStatusMsg(
+        useCustomAuditorKeys
+          ? `Read-only accountant check complete: verified ${res.count} payment(s) (view-only, withdrawals disabled).`
+          : `Checked private inbox: found ${res.count} payment(s).`
+      );
     } catch (err: unknown) {
       setStatusMsg((err as Error).message);
     } finally {
@@ -117,10 +132,15 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
     }
   }
 
-  async function handleClaim(annId: string) {
-    const secrets = resolvePayeeSecrets(activePayee);
+  async function handleClaim(annId: string, payeeHandle: string) {
+    if (isAuditorReadOnlyMode) {
+      setStatusMsg("Withdrawals are disabled in Accountant Read-Only View. Switch to vendor inbox to withdraw.");
+      return;
+    }
+    const targetPayee = state.payees.find((p) => p.handle === payeeHandle) || activePayee;
+    const secrets = resolvePayeeSecrets(targetPayee);
     if (!secrets.spendPriv || !secrets.viewPriv) {
-      setStatusMsg("Private withdrawal key is not stored in this browser.");
+      setStatusMsg("Private withdrawal key for this vendor is not stored in this browser.");
       return;
     }
     setClaimBusyId(annId);
@@ -133,7 +153,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
         viewingPrivKey: secrets.viewPriv,
       });
       await onRefresh();
-      await handleScan(false);
+      setScanMatches(null);
       setStatusMsg(
         `Withdrew $${res.amountTusd8} to ${shortAddr(res.destinationAddress)} ($0.00 fee).`
       );
@@ -153,7 +173,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
 
   function copyPayLink(handle: string) {
     const url = `${window.location.origin}/pay/${handle}`;
-    navigator.clipboard.writeText(url);
+    navigator.clipboard?.writeText(url).catch(() => {});
     setCopiedHandle(handle);
     setTimeout(() => setCopiedHandle(null), 1600);
   }
@@ -320,6 +340,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                       <button
                         onClick={() => setQrPayee(qrPayee?.handle === p.handle ? null : p)}
                         className="btn-outline inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
+                        aria-label={`Show QR code for @${p.handle}`}
                         title="Show QR code"
                       >
                         <QrCode className="h-3.5 w-3.5" />
@@ -351,7 +372,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                 value={
                   typeof window !== "undefined"
                     ? `${window.location.origin}/pay/${qrPayee.handle}`
-                    : `https://aegispay.io/pay/${qrPayee.handle}`
+                    : `https://aegispay-qday-hackathon-web.vercel.app/pay/${qrPayee.handle}`
                 }
                 size={92}
               />
@@ -377,7 +398,14 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
             style={{ borderColor: "var(--border-hairline)" }}
           >
             <div>
-              <h3 className="font-display text-sm font-bold">Incoming Private Payments</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="font-display text-sm font-bold">Incoming Private Payments</h3>
+                {isAuditorReadOnlyMode && (
+                  <span className="pill-neutral">
+                    <Eye className="h-3 w-3" /> Read-Only Audit View
+                  </span>
+                )}
+              </div>
               <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
                 Withdraw received payments to your main wallet with $0 network fees.
               </p>
@@ -387,7 +415,9 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
               onChange={(e) => {
                 setSelectedPayeeHandle(e.target.value);
                 setScanMatches(null);
+                setIsAuditorReadOnlyMode(false);
               }}
+              aria-label="Select vendor inbox"
               className="input-field px-2.5 py-1.5 font-mono text-xs"
             >
               {state.payees.map((p) => (
@@ -404,6 +434,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
               <input
                 value={claimDest}
                 onChange={(e) => setClaimDest(e.target.value)}
+                disabled={isAuditorReadOnlyMode}
                 className="input-field flex-1 px-3 py-1.5 font-mono text-xs"
               />
               <button
@@ -411,7 +442,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                 disabled={scanBusy}
                 className="btn-outline shrink-0 px-3 py-1.5 text-xs cursor-pointer"
               >
-                {scanBusy ? "Checking..." : "Refresh Inbox"}
+                {scanBusy ? "Checking..." : isAuditorReadOnlyMode ? "Exit Read-Only" : "Refresh Inbox"}
               </button>
             </div>
           </div>
@@ -428,7 +459,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                     <th>Amount</th>
                     <th>Private Account</th>
                     <th>Status</th>
-                    <th className="text-right">Withdraw</th>
+                    <th className="text-right">{isAuditorReadOnlyMode ? "Audit Access" : "Withdraw"}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -448,7 +479,9 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                         )}
                       </td>
                       <td className="text-right">
-                        {announcement.claimed ? (
+                        {isAuditorReadOnlyMode ? (
+                          <span className="pill-neutral">View-Only Verified</span>
+                        ) : announcement.claimed ? (
                           <a
                             href={announcement.explorerUrl}
                             target="_blank"
@@ -460,7 +493,7 @@ export function StealthInboxPanel({ state, onRefresh }: StealthInboxPanelProps) 
                           </a>
                         ) : (
                           <button
-                            onClick={() => handleClaim(announcement.id)}
+                            onClick={() => handleClaim(announcement.id, announcement.payeeHandle)}
                             disabled={claimBusyId === announcement.id}
                             className="btn-ink px-3 py-1.5 text-xs cursor-pointer"
                           >

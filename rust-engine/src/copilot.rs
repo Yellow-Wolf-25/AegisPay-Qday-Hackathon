@@ -128,17 +128,27 @@ fn deterministic_parse(
         };
     }
 
-    let payee_handle = if lower.contains("acme-cloud") || lower.contains("acme cloud") {
-        "acme-cloud".into()
-    } else if lower.contains("alex-design") || lower.contains("alex rivera") {
-        "alex-design".into()
-    } else {
-        extract_field(text, "vendor:")
-            .map(|v| v.split_whitespace().next().unwrap_or("unknown-vendor").to_lowercase())
-            .unwrap_or_else(|| "unknown-vendor".into())
-    };
+    let payee_handle = extract_field(text, "vendor:")
+        .and_then(|v| {
+            let tok = v
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                .to_lowercase();
+            if tok.is_empty() { None } else { Some(tok) }
+        })
+        .unwrap_or_else(|| {
+            if lower.contains("acme-cloud") || lower.contains("acme cloud") {
+                "acme-cloud".into()
+            } else if lower.contains("alex-design") || lower.contains("alex rivera") {
+                "alex-design".into()
+            } else {
+                "unknown-vendor".into()
+            }
+        });
 
-    let amount_tusd8 = extract_first_amount(text).unwrap_or_else(|| "35.00".into());
+    let amount_tusd8 = extract_first_amount(text).unwrap_or_else(|| "0.00".into());
     let invoice_id = extract_invoice_id(text).unwrap_or_else(|| "INV-1001".into());
     let memo = extract_field(text, "memo:")
         .unwrap_or_else(|| format!("Stablecoin settlement for {invoice_id}"));
@@ -178,16 +188,26 @@ fn extract_invoice_id(text: &str) -> Option<String> {
     None
 }
 
-fn extract_numbers(text: &str) -> Vec<f64> {
+fn extract_numbers(text: &str) -> Vec<String> {
     let mut nums = Vec::new();
     for token in text.split_whitespace() {
-        let cleaned = token.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
-        if !cleaned.is_empty() && cleaned.chars().any(|c| c.is_ascii_digit()) {
-            if let Ok(val) = cleaned.parse::<f64>() {
-                if val > 0.0 && val < 1_000_000.0 && !token.to_uppercase().contains("INV") {
-                    nums.push(val);
-                }
-            }
+        if token.to_uppercase().contains("INV") {
+            continue;
+        }
+        let stripped = token
+            .trim_matches(|c: char| c == '\x24' || c == '(' || c == ')' || c == ',' || c == ';')
+            .replace(',', "");
+        if stripped.starts_with('-') {
+            nums.push(stripped);
+            continue;
+        }
+        let cleaned = stripped.trim_start_matches('+');
+        if !cleaned.is_empty()
+            && cleaned.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && cleaned.chars().any(|c| c.is_ascii_digit())
+            && cleaned.matches('.').count() <= 1
+        {
+            nums.push(cleaned.to_string());
         }
     }
     nums
@@ -198,18 +218,19 @@ fn extract_first_amount(text: &str) -> Option<String> {
         .or_else(|| extract_field(text, "amount:"))
         .or_else(|| extract_field(text, "total:"))
     {
-        if let Some(first) = extract_numbers(&line).first() {
-            return Some(format!("{first:.2}"));
+        if let Some(first) = extract_numbers(&line).into_iter().next() {
+            return Some(first);
         }
     }
-    extract_numbers(text).first().map(|v| format!("{v:.2}"))
+    extract_numbers(text).into_iter().next()
 }
 
 fn extract_largest_amount(text: &str) -> Option<String> {
     extract_numbers(text)
         .into_iter()
-        .reduce(f64::max)
-        .map(|v| format!("{v:.2}"))
+        .filter_map(|s| s.parse::<f64>().ok().filter(|v| *v > 0.0).map(|v| (v, s)))
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, s)| s)
 }
 
 async fn try_gemini_parse(invoice_text: &str, api_key: &str) -> Result<ParsedInvoiceIntent, String> {

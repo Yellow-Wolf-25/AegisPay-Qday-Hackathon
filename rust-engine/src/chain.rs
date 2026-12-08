@@ -154,6 +154,7 @@ pub struct VaultEngineState {
     pub session: SessionPolicyState,
     pub payees: HashMap<String, PayeeRecord>,
     pub used_nonces: HashSet<String>,
+    pub settled_invoices: HashSet<String>,
     pub announcements: Vec<StealthAnnouncementRecord>,
     pub queue: Vec<QueuedApprovalItem>,
     pub audit_log: Vec<AuditLogEntry>,
@@ -224,6 +225,7 @@ impl VaultEngineState {
             },
             payees,
             used_nonces: HashSet::new(),
+            settled_invoices: HashSet::new(),
             announcements: Vec::new(),
             queue: Vec::new(),
             audit_log: vec![AuditLogEntry {
@@ -310,6 +312,17 @@ impl VaultEngineState {
         }
         if self.used_nonces.contains(&payload.nonce) {
             return Err(("NonceAlreadyUsed".into(), "Replay attack blocked: x402 nonce was already spent.".into()));
+        }
+        let invoice_key = format!(
+            "{}:{}",
+            payload.payee_handle_hash.to_lowercase(),
+            payload.invoice_ref.to_lowercase()
+        );
+        if self.settled_invoices.contains(&invoice_key) {
+            return Err((
+                "DuplicateInvoice".into(),
+                "Duplicate invoice blocked: this invoice reference has already been paid.".into(),
+            ));
         }
 
         if !self.session.active {
@@ -428,6 +441,7 @@ impl VaultEngineState {
         }
 
         self.used_nonces.insert(payload.nonce.clone());
+        self.settled_invoices.insert(invoice_key);
         self.session.spent_units += amount_units;
         self.vault_balance_units -= amount_units;
 

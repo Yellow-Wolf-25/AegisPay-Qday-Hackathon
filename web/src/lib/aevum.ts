@@ -98,6 +98,38 @@ export function getSavedWalletSession(): ConnectedWalletSession | null {
   }
 }
 
+export function disconnectWallet(): void {
+  saveAndBroadcastWallet(null);
+}
+
+async function ensureBrowserChainAevum(eth: EthereumProvider): Promise<number> {
+  try {
+    await eth.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: AEVUM_NETWORK.chainIdHex }],
+    });
+    return AEVUM_NETWORK.chainIdDec;
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code;
+    if (code === 4902 || code === -32603) {
+      await eth.request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: AEVUM_NETWORK.chainIdHex,
+            chainName: AEVUM_NETWORK.chainName,
+            rpcUrls: [AEVUM_NETWORK.rpcUrl],
+            blockExplorerUrls: [AEVUM_NETWORK.explorerUrl],
+            nativeCurrency: AEVUM_NETWORK.nativeCurrency,
+          },
+        ],
+      });
+      return AEVUM_NETWORK.chainIdDec;
+    }
+    throw err;
+  }
+}
+
 export async function connectWallet(): Promise<ConnectedWalletSession> {
   const eth = getEthereum();
   if (eth) {
@@ -105,9 +137,13 @@ export async function connectWallet(): Promise<ConnectedWalletSession> {
       const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
       if (accounts && accounts.length > 0) {
         const chainHex = (await eth.request({ method: "eth_chainId" })) as string;
+        let chainId = parseInt(chainHex, 16) || AEVUM_NETWORK.chainIdDec;
+        if (chainId !== AEVUM_NETWORK.chainIdDec) {
+          chainId = await ensureBrowserChainAevum(eth);
+        }
         const session: ConnectedWalletSession = {
           address: accounts[0],
-          chainId: parseInt(chainHex, 16) || AEVUM_NETWORK.chainIdDec,
+          chainId,
           mode: "browser",
         };
         saveAndBroadcastWallet(session);
@@ -115,14 +151,12 @@ export async function connectWallet(): Promise<ConnectedWalletSession> {
       }
     } catch (err: unknown) {
       const code = (err as { code?: number })?.code;
-      // Only surface explicit user-rejection (4001); otherwise fall back to built-in demo wallet
       if (code === 4001) {
-        throw new Error("Wallet connection was cancelled.");
+        throw new Error("Wallet connection or network switch was cancelled.");
       }
     }
   }
 
-  // Built-in non-custodial QDay Demo Wallet fallback when user has no browser extension installed
   const embedded = getOrCreateEmbeddedWallet();
   const session: ConnectedWalletSession = {
     address: embedded.address,
@@ -145,31 +179,12 @@ export async function switchOrAddAevumNetwork(): Promise<string> {
     saveAndBroadcastWallet(session);
     return `Connected built-in demo wallet (${shortAddr(embedded.address)}) on QDay Network.`;
   }
-  try {
-    await eth.request({
-      method: "wallet_switchEthereumChain",
-      params: [{ chainId: AEVUM_NETWORK.chainIdHex }],
-    });
-    return "Switched browser wallet to QDay Aevum Network (44005).";
-  } catch (err: unknown) {
-    const code = (err as { code?: number })?.code;
-    if (code === 4902 || code === -32603) {
-      await eth.request({
-        method: "wallet_addEthereumChain",
-        params: [
-          {
-            chainId: AEVUM_NETWORK.chainIdHex,
-            chainName: AEVUM_NETWORK.chainName,
-            rpcUrls: [AEVUM_NETWORK.rpcUrl],
-            blockExplorerUrls: [AEVUM_NETWORK.explorerUrl],
-            nativeCurrency: AEVUM_NETWORK.nativeCurrency,
-          },
-        ],
-      });
-      return "Added QDay Aevum Network (44005) to your browser wallet.";
-    }
-    throw err;
+  await ensureBrowserChainAevum(eth);
+  const existing = getSavedWalletSession();
+  if (existing && existing.mode === "browser") {
+    saveAndBroadcastWallet({ ...existing, chainId: AEVUM_NETWORK.chainIdDec });
   }
+  return "Switched browser wallet to QDay Aevum Network (44005).";
 }
 
 export async function watchTusd8Asset(): Promise<string> {

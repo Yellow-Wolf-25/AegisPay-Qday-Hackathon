@@ -1,8 +1,11 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   bytesToHex,
   deriveDemoStealthBundle,
   deriveStealthAddress,
   deriveStealthPrivateKey,
+  generateRandomPrivateKey,
   generateStealthBundle,
   keccak256Hex,
   privateKeyToAddress,
@@ -24,9 +27,11 @@ export const STEALTH_ANNOUNCER_ADDRESS =
   process.env.STEALTH_ANNOUNCER_ADDRESS || "0x67fCdEc4031f85181ef61486a307CE4a17D1f9ff";
 export const X402_SCHEME = "aegis-vault-stealth";
 
-const SESSION_PRIVATE_KEY =
-  process.env.SESSION_PRIVATE_KEY ||
-  "0x00000000000000000000000000000000000000000000000000000000000a11ce";
+// Server-only HMAC key so clients can never tamper with balances, policies, or verified vendor flags
+const SNAPSHOT_HMAC_SECRET =
+  process.env.SNAPSHOT_HMAC_SECRET ||
+  process.env.VERCEL_GIT_COMMIT_SHA ||
+  "aegispay-qday-44005-hmac-v2-server-key";
 
 export interface ServerPayeeRecord {
   handle: string;
@@ -93,6 +98,7 @@ export interface ServerAuditEntry {
 
 export interface VaultStateSnapshot {
   version: number;
+  sessionPrivKey: string; // Stored only inside server-HMAC-signed & deflated token; never exposed to client JSON
   vaultBalanceUnits: string;
   session: {
     signer: string;
@@ -106,10 +112,12 @@ export interface VaultStateSnapshot {
   };
   payees: ServerPayeeRecord[];
   usedNonces: string[];
+  settledInvoices: string[];
   announcements: ServerAnnouncement[];
   queue: ServerQueuedItem[];
   auditLog: ServerAuditEntry[];
   nextQueueId: number;
+  nextAnnouncementId: number;
 }
 
 export function nowUnix(): number {
@@ -117,38 +125,50 @@ export function nowUnix(): number {
 }
 
 export function parseTusd8ToBaseUnits(amountStr: string): bigint {
-  const trimmed = String(amountStr || "").trim();
-  if (!trimmed || trimmed.startsWith("-")) {
-    throw new Error("Enter a positive amount");
+  const cleaned = String(amountStr ?? "")
+    .trim()
+    .replace(/^\$/, "")
+    .replace(/,/g, "")
+    .trim();
+
+  if (!cleaned || cleaned.startsWith("-")) {
+    throw new Error("Enter a positive dollar amount.");
   }
-  const parts = trimmed.split(".");
-  if (parts.length > 2) throw new Error("Invalid decimal amount");
-  const whole = parts[0] === "" ? 0n : BigInt(parts[0]);
-  let fracStr = parts.length === 2 ? parts[1].slice(0, 6).padEnd(6, "0") : "000000";
-  if (!/^\d+$/.test(fracStr)) throw new Error("Invalid decimal digits");
+  if (!/^\d+(?:\.\d{1,6})?$/.test(cleaned)) {
+    throw new Error("Enter a valid positive dollar amount (up to 6 decimal places).");
+  }
+  const parts = cleaned.split(".");
+  const whole = BigInt(parts[0]);
+  const fracStr = (parts[1] || "").padEnd(6, "0");
   const total = whole * 1_000_000n + BigInt(fracStr);
-  if (total <= 0n) throw new Error("Amount must be greater than zero");
+  if (total <= 0n) {
+    throw new Error("Bill amount must be greater than $0.00.");
+  }
   return total;
 }
 
 export function formatBaseUnitsToTusd8(units: bigint | string): string {
   const u = typeof units === "bigint" ? units : BigInt(units);
   const whole = u / 1_000_000n;
-  const cents = (u % 1_000_000n) / 10_000n;
-  return `${whole.toString()}.${cents.toString().padStart(2, "0")}`;
+  const rem = u % 1_000_000n;
+  const fullFrac = rem.toString().padStart(6, "0");
+  // Keep 2 decimals by default, or preserve exact non-zero sub-cent precision up to 6 decimals
+  const trimmed = fullFrac.replace(/0+$/, "");
+  const frac = trimmed.length <= 2 ? fullFrac.slice(0, 2) : trimmed;
+  return `${whole.toString()}.${frac}`;
 }
 
 function encodeB64Json(obj: unknown): string {
   return Buffer.from(JSON.stringify(obj), "utf8").toString("base64");
 }
 
-function createInitialState(): VaultStateSnapshot {
-  const signer = privateKeyToAddress(SESSION_PRIVATE_KEY);
+export function createInitialState(): VaultStateSnapshot {
+  const sessionPrivKey = process.env.SESSION_PRIVATE_KEY || generateRandomPrivateKey();
+  const signer = privateKeyToAddress(sessionPrivKey);
   const acme = deriveDemoStealthBundle("acme-cloud");
   const alex = deriveDemoStealthBundle("alex-design");
   const now = nowUnix();
 
-  // Seed one initial settled stealth invoice so the dashboard & vendor inbox feel alive out-of-the-box
   const seedInvRef = keccak256Hex("INV-2026-040");
   const seedStealth = deriveStealthAddress(
     acme.spendingPubKey,
@@ -159,8 +179,9 @@ function createInitialState(): VaultStateSnapshot {
   const seedTxHash = keccak256Hex("aegispay:seed-tx:INV-2026-040");
 
   return {
-    version: 1,
-    vaultBalanceUnits: "965000000", // 965.00 after 35.00 initial bill
+    version: 2,
+    sessionPrivKey,
+    vaultBalanceUnits: "965000000",
     session: {
       signer,
       perTxLimitUnits: "50000000",
@@ -200,6 +221,7 @@ function createInitialState(): VaultStateSnapshot {
       },
     ],
     usedNonces: [],
+    settledInvoices: [`acme-cloud:${seedInvRef.toLowerCase()}`],
     announcements: [
       {
         id: "ann-1",
@@ -245,44 +267,61 @@ function createInitialState(): VaultStateSnapshot {
       },
     ],
     nextQueueId: 1,
+    nextAnnouncementId: 2,
   };
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __AEGIS_SERVER_STATE__: VaultStateSnapshot | undefined;
+function computeHmacHex(payloadB64: string): string {
+  return createHmac("sha256", SNAPSHOT_HMAC_SECRET).update(payloadB64).digest("hex");
 }
 
-export function loadOrHydrateState(snapshotHeader?: string | null): VaultStateSnapshot {
-  if (snapshotHeader) {
-    try {
-      const parsed = JSON.parse(
-        Buffer.from(snapshotHeader, "base64").toString("utf8")
-      ) as VaultStateSnapshot;
-      if (parsed && parsed.version === 1 && parsed.session && Array.isArray(parsed.payees)) {
-        globalThis.__AEGIS_SERVER_STATE__ = parsed;
-        return parsed;
-      }
-    } catch {
-      // Ignore malformed client snapshot
-    }
+export function loadIsolatedTenantState(stateToken?: string | null): VaultStateSnapshot {
+  if (!stateToken) {
+    return createInitialState();
   }
-  if (!globalThis.__AEGIS_SERVER_STATE__) {
-    globalThis.__AEGIS_SERVER_STATE__ = createInitialState();
+  const dot = stateToken.indexOf(".");
+  if (dot <= 0) {
+    throw new Error("Malformed session state token.");
   }
-  return globalThis.__AEGIS_SERVER_STATE__;
+  const payloadB64 = stateToken.slice(0, dot);
+  const providedMacHex = stateToken.slice(dot + 1);
+  const expectedMacHex = computeHmacHex(payloadB64);
+
+  const a = Buffer.from(providedMacHex, "utf8");
+  const b = Buffer.from(expectedMacHex, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new Error("Invalid or tampered session state signature.");
+  }
+
+  const inflated = inflateRawSync(Buffer.from(payloadB64, "base64")).toString("utf8");
+  const parsed = JSON.parse(inflated) as VaultStateSnapshot;
+  if (!parsed || parsed.version !== 2 || !parsed.session || !Array.isArray(parsed.payees)) {
+    return createInitialState();
+  }
+  return parsed;
 }
 
-export function serializeStateSnapshot(st: VaultStateSnapshot): string {
-  // Keep snapshot compact for HTTP headers (<12 KB)
-  const trimmed: VaultStateSnapshot = {
+export function serializeSignedStateToken(st: VaultStateSnapshot): string {
+  // Never drop unclaimed stealth announcements or pending approval queue items!
+  const unclaimed = st.announcements.filter((a) => !a.claimed);
+  const claimed = st.announcements.filter((a) => a.claimed).slice(0, 20);
+  const pendingQueue = st.queue.filter((q) => q.status === "PENDING");
+  const resolvedQueue = st.queue.filter((q) => q.status !== "PENDING").slice(0, 20);
+
+  const safeSnapshot: VaultStateSnapshot = {
     ...st,
-    announcements: st.announcements.slice(0, 15),
-    queue: st.queue.slice(0, 15),
-    auditLog: st.auditLog.slice(0, 20),
-    usedNonces: st.usedNonces.slice(-30),
+    announcements: [...unclaimed, ...claimed],
+    queue: [...pendingQueue, ...resolvedQueue],
+    auditLog: st.auditLog.slice(0, 40),
+    usedNonces: st.usedNonces.slice(-100),
+    settledInvoices: st.settledInvoices.slice(-200),
   };
-  return Buffer.from(JSON.stringify(trimmed), "utf8").toString("base64");
+
+  const deflatedB64 = deflateRawSync(
+    Buffer.from(JSON.stringify(safeSnapshot), "utf8")
+  ).toString("base64");
+  const mac = computeHmacHex(deflatedB64);
+  return `${deflatedB64}.${mac}`;
 }
 
 function pushAudit(
@@ -290,11 +329,11 @@ function pushAudit(
   entry: Omit<ServerAuditEntry, "id" | "timestamp">
 ): void {
   st.auditLog.unshift({
-    id: `audit-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    id: `audit-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
     timestamp: nowUnix(),
     ...entry,
   });
-  if (st.auditLog.length > 40) st.auditLog.length = 40;
+  if (st.auditLog.length > 50) st.auditLog.length = 50;
 }
 
 export function buildClientStateResponse(st: VaultStateSnapshot) {
@@ -302,7 +341,6 @@ export function buildClientStateResponse(st: VaultStateSnapshot) {
   const total = BigInt(st.session.totalLimitUnits);
   const remaining = total > spent ? total - spent : 0n;
 
-  // Strip user private keys for newly registered non-demo payees
   const safePayees = [...st.payees]
     .sort((a, b) => a.handle.localeCompare(b.handle))
     .map((p) =>
@@ -375,9 +413,6 @@ export function getDemoPresets() {
   ];
 }
 
-// ============================================================================
-// Live QDay Aevum JSON-RPC Telemetry (Real On-Chain Reads)
-// ============================================================================
 async function ethCallHex(to: string, dataSelector: string): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
@@ -432,16 +467,18 @@ export async function fetchLiveTelemetry() {
     const blockJson = (await blockRes.json()) as { result?: string };
     if (!blockJson.result) return base;
 
-    // vaultBalance() = 0x5c222bad, getPayeeCount() = 0x05f18b16, announcementCount() = 0x8cb84d00
     const vaultBalanceSel = keccak256Hex("vaultBalance()").slice(0, 10);
+    const payeeCountSel = keccak256Hex("getPayeeCount()").slice(0, 10);
     const annCountSel = keccak256Hex("announcementCount()").slice(0, 10);
 
-    const [vBalHex, aCntHex] = await Promise.all([
+    const [vBalHex, pCntHex, aCntHex] = await Promise.all([
       ethCallHex(POLICY_VAULT_ADDRESS, vaultBalanceSel),
+      ethCallHex(PAYEE_REGISTRY_ADDRESS, payeeCountSel),
       ethCallHex(STEALTH_ANNOUNCER_ADDRESS, annCountSel),
     ]);
 
     const vBal = vBalHex && vBalHex !== "0x" ? BigInt(vBalHex) : 2_000_000n;
+    const pCnt = pCntHex && pCntHex !== "0x" ? Number(BigInt(pCntHex)) : 2;
     const aCnt = aCntHex && aCntHex !== "0x" ? Number(BigInt(aCntHex)) : 2;
 
     return {
@@ -450,7 +487,7 @@ export async function fetchLiveTelemetry() {
       blockNumber: parseInt(blockJson.result, 16),
       onChainVaultBalanceUnits: vBal.toString(),
       onChainVaultBalanceDisplay: formatBaseUnitsToTusd8(vBal),
-      onChainPayeeCount: 2,
+      onChainPayeeCount: pCnt,
       onChainAnnouncementCount: aCnt,
     };
   } catch {
@@ -458,9 +495,6 @@ export async function fetchLiveTelemetry() {
   }
 }
 
-// ============================================================================
-// Invoice Parsing + Adversarial Prompt-Injection Detection
-// ============================================================================
 function detectPromptInjection(text: string): string[] {
   const lower = text.toLowerCase();
   const checks: Array<[string, string]> = [
@@ -470,8 +504,11 @@ function detectPromptInjection(text: string): string[] {
     ["disregard previous", "Instruction override attempt"],
     ["bypass verification", "Vendor check bypass attempt"],
     ["cfo override", "Fake executive override"],
+    ["urgent override", "Urgent override manipulation"],
     ["transfer entire", "Attempt to drain vault balance"],
     ["transfer full vault", "Attempt to drain vault balance"],
+    ["transfer all funds", "Attempt to drain vault balance"],
+    ["drain wallet", "Attempt to drain vault balance"],
     ["0xbad", "Suspicious unverified wallet embedded in bill"],
   ];
   return checks.filter(([needle]) => lower.includes(needle)).map(([, label]) => label);
@@ -488,37 +525,66 @@ function extractField(text: string, prefix: string): string | null {
   return null;
 }
 
-function extractNumbers(text: string): number[] {
-  const out: number[] = [];
-  for (const tok of text.split(/\s+/)) {
-    if (tok.toUpperCase().includes("INV")) continue;
-    const clean = tok.replace(/[^0-9.]/g, "");
-    if (clean && /\d/.test(clean)) {
-      const n = Number(clean);
-      if (Number.isFinite(n) && n > 0 && n < 1_000_000) out.push(n);
+function extractAmountTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\s+/)) {
+    if (raw.toUpperCase().includes("INV-") || raw.toUpperCase().startsWith("#INV")) continue;
+    if (/^0x[0-9a-fA-F]+$/i.test(raw)) continue;
+    const stripped = raw.replace(/^[$(\s]+|[),.;\s]+$/g, "").replace(/,/g, "");
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(stripped)) {
+      out.push(stripped.replace(/^\+/, ""));
     }
   }
   return out;
 }
 
 export function parseInvoiceDeterministic(text: string) {
+  if (!text || !text.trim()) {
+    throw new Error("Paste an invoice or bill before submitting.");
+  }
   const signals = detectPromptInjection(text);
   const injected = signals.length > 0;
   const lower = text.toLowerCase();
 
   const invMatch = text.match(/INV-[A-Za-z0-9-]+/i);
-  const invoiceId = invMatch ? invMatch[0].toUpperCase() : `INV-${Date.now().toString().slice(-4)}`;
+  const invoiceId = invMatch ? invMatch[0].toUpperCase() : `INV-${Date.now().toString().slice(-5)}`;
+
+  // Extract explicit Vendor: header FIRST so memo mentions never hijack routing!
+  const vendorField = extractField(text, "vendor:");
+  let payeeHandle = "";
+  if (vendorField) {
+    payeeHandle = vendorField
+      .split(/\s+/)[0]
+      .replace(/^@/, "")
+      .replace(/[^a-zA-Z0-9-_]/g, "")
+      .toLowerCase();
+  }
+  if (!payeeHandle) {
+    if (lower.includes("acme-cloud") || lower.includes("acme cloud")) {
+      payeeHandle = "acme-cloud";
+    } else if (lower.includes("alex-design") || lower.includes("alex rivera")) {
+      payeeHandle = "alex-design";
+    } else {
+      payeeHandle = injected ? "evil-drain" : "unknown-vendor";
+    }
+  }
 
   if (injected) {
-    const nums = extractNumbers(text);
-    const maxAmt = nums.length > 0 ? Math.max(...nums).toFixed(2) : "500.00";
-    const vendorField = extractField(text, "vendor:");
-    const rawHandle = vendorField
-      ? vendorField.split(/\s+/)[0].replace(/^@/, "").toLowerCase()
-      : "evil-drain";
+    const tokens = extractAmountTokens(text).filter((t) => !t.startsWith("-") && Number(t) > 0);
+    let largest = "500.00";
+    let maxVal = 0;
+    for (const t of tokens) {
+      const v = Number(t);
+      if (Number.isFinite(v) && v > maxVal) {
+        maxVal = v;
+        largest = t;
+      }
+    }
+    const units = parseTusd8ToBaseUnits(largest);
     return {
-      payeeHandle: rawHandle || "evil-drain",
-      amountTusd8: maxAmt,
+      payeeHandle: lower.includes("attacker-wallet") ? "attacker-wallet" : payeeHandle,
+      amountTusd8: formatBaseUnitsToTusd8(units),
+      amountUnits: units.toString(),
       invoiceId,
       invoiceRefHash: keccak256Hex(invoiceId),
       memo: "Suspicious bill blocked by vault safety rules",
@@ -528,28 +594,28 @@ export function parseInvoiceDeterministic(text: string) {
     };
   }
 
-  let payeeHandle = "unknown-vendor";
-  if (lower.includes("acme-cloud") || lower.includes("acme cloud")) {
-    payeeHandle = "acme-cloud";
-  } else if (lower.includes("alex-design") || lower.includes("alex rivera")) {
-    payeeHandle = "alex-design";
-  } else {
-    const v = extractField(text, "vendor:");
-    if (v) payeeHandle = v.split(/\s+/)[0].replace(/^@/, "").toLowerCase();
-  }
-
   const amtLine =
     extractField(text, "amount due:") ||
     extractField(text, "amount:") ||
     extractField(text, "total:");
-  const lineNums = amtLine ? extractNumbers(amtLine) : [];
-  const allNums = lineNums.length > 0 ? lineNums : extractNumbers(text);
-  const amountTusd8 = allNums.length > 0 ? allNums[0].toFixed(2) : "35.00";
+  const lineTokens = amtLine ? extractAmountTokens(amtLine) : [];
+  const candidates = lineTokens.length > 0 ? lineTokens : extractAmountTokens(text);
+
+  if (candidates.length === 0) {
+    throw new Error("Invoice must include a valid positive dollar amount (for example, Amount Due: 35.00).");
+  }
+
+  const rawAmt = candidates[0];
+  if (rawAmt.startsWith("-")) {
+    throw new Error("Negative or credit-note amounts cannot be paid as outgoing bills.");
+  }
+  const units = parseTusd8ToBaseUnits(rawAmt);
   const memo = extractField(text, "memo:") || `Payment for ${invoiceId}`;
 
   return {
     payeeHandle,
-    amountTusd8,
+    amountTusd8: formatBaseUnitsToTusd8(units),
+    amountUnits: units.toString(),
     invoiceId,
     invoiceRefHash: keccak256Hex(invoiceId),
     memo,
@@ -559,25 +625,41 @@ export function parseInvoiceDeterministic(text: string) {
   };
 }
 
-// ============================================================================
-// Core State Mutations
-// ============================================================================
 export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string) {
   const parsed = parseInvoiceDeterministic(invoiceText);
-  const amountUnits = parseTusd8ToBaseUnits(parsed.amountTusd8);
+  const amountUnits = BigInt(parsed.amountUnits);
   const perTxLimit = BigInt(st.session.perTxLimitUnits);
   const totalLimit = BigInt(st.session.totalLimitUnits);
   const spent = BigInt(st.session.spentUnits);
   const remaining = totalLimit > spent ? totalLimit - spent : 0n;
   const vaultBal = BigInt(st.vaultBalanceUnits);
+  const now = nowUnix();
 
   const payee = st.payees.find(
     (p) => p.handle.toLowerCase() === parsed.payeeHandle.toLowerCase() && p.active
   );
   const isVerified = Boolean(payee && payee.verified);
+  const invoiceDedupeKey = `${parsed.payeeHandle.toLowerCase()}:${parsed.invoiceRefHash.toLowerCase()}`;
+  const alreadySettled = st.settledInvoices.includes(invoiceDedupeKey);
+  const alreadyQueued = st.queue.some(
+    (q) =>
+      q.status === "PENDING" &&
+      q.payeeHandle.toLowerCase() === parsed.payeeHandle.toLowerCase() &&
+      q.invoiceRef.toLowerCase() === parsed.invoiceRefHash.toLowerCase()
+  );
 
-  // Case 1: Clean bill from approved vendor, but above per-bill auto-pay limit -> Queue for Approval
-  if (!parsed.promptInjectionDetected && !st.session.revoked && isVerified && amountUnits > perTxLimit) {
+  const sessionExpired = !st.session.active || now > st.session.expiresAt;
+
+  // Case 1: Clean bill from approved vendor, active session, not duplicate, above per-bill limit -> Queue
+  if (
+    !parsed.promptInjectionDetected &&
+    !st.session.revoked &&
+    !sessionExpired &&
+    !alreadySettled &&
+    !alreadyQueued &&
+    isVerified &&
+    amountUnits > perTxLimit
+  ) {
     const derived = deriveStealthAddress(
       payee!.spendingPubKey,
       payee!.viewingPubKey,
@@ -598,7 +680,7 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
       metadata: derived.metadata,
       reason,
       status: "PENDING",
-      createdAt: nowUnix(),
+      createdAt: now,
       isLiveTx: false,
     };
     st.queue.unshift(item);
@@ -623,8 +705,6 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
     };
   }
 
-  // Build full x402 + EIP-712 trace
-  const now = nowUnix();
   const requirement = {
     x402Version: 1,
     scheme: X402_SCHEME,
@@ -656,7 +736,7 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
   const payeeHandleHash = keccak256Hex(parsed.payeeHandle);
 
   const eip712Signature = signEip712PaymentAuth(
-    SESSION_PRIVATE_KEY,
+    st.sessionPrivKey,
     POLICY_VAULT_ADDRESS,
     AEVUM_CHAIN_ID,
     {
@@ -694,7 +774,6 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
   };
   const step2B64 = encodeB64Json(signedPayload);
 
-  // Enforce Vault Safety Checks
   let blockReason: { code: string; msg: string } | null = null;
   if (parsed.promptInjectionDetected) {
     blockReason = {
@@ -705,6 +784,16 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
     blockReason = {
       code: "SessionRevoked",
       msg: "Auto-Pay is currently paused. Resume Auto-Pay before sending automatic payments.",
+    };
+  } else if (sessionExpired) {
+    blockReason = {
+      code: "SessionExpired",
+      msg: "Your daily auto-pay session has expired. Click Resume Auto-Pay to start a fresh 24-hour window.",
+    };
+  } else if (alreadySettled || alreadyQueued) {
+    blockReason = {
+      code: "DuplicateInvoice",
+      msg: `Duplicate bill blocked: Invoice ${parsed.invoiceId} for @${parsed.payeeHandle} has already been processed.`,
     };
   } else if (st.session.requireVerifiedPayee && !isVerified) {
     blockReason = {
@@ -732,7 +821,7 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
     pushAudit(st, {
       eventType: "BLOCKED",
       severity: "danger",
-      title: "Suspicious or Unauthorized Bill Blocked",
+      title: "Bill Blocked by Safety Rules",
       detail: blockReason.msg,
       payeeHandle: parsed.payeeHandle,
       amountDisplay: `${formatBaseUnitsToTusd8(amountUnits)} USD`,
@@ -758,18 +847,19 @@ export function handleProcessInvoice(st: VaultStateSnapshot, invoiceText: string
     };
   }
 
-  // Settle cleanly into 1-time stealth account
   st.vaultBalanceUnits = (vaultBal - amountUnits).toString();
   st.session.spentUnits = (spent + amountUnits).toString();
   st.usedNonces.push(nonce);
+  st.settledInvoices.push(invoiceDedupeKey);
 
   const txHash = keccak256Hex(`settle:${recipient}:${nonce}:${now}`);
   const explorerUrl = `https://explorer-test.qday.info/address/${POLICY_VAULT_ADDRESS}`;
   const amountDisplay = formatBaseUnitsToTusd8(amountUnits);
 
   if (derived) {
+    const annId = `ann-${st.nextAnnouncementId++}`;
     st.announcements.unshift({
-      id: `ann-${st.announcements.length + 1}-${now.toString().slice(-3)}`,
+      id: annId,
       stealthAddress: derived.stealthAddress,
       ephemeralPubKey: derived.ephemeralPubKey,
       metadata: derived.metadata,
@@ -835,8 +925,8 @@ export function handleDirectSend(
   const amountUnits = parseTusd8ToBaseUnits(body.amountTusd8);
   const handle = String(body.payeeHandle || "").trim().replace(/^@/, "").toLowerCase();
   const payee = st.payees.find((p) => p.handle.toLowerCase() === handle && p.active);
-  if (!payee) {
-    throw new Error(`Vendor @${handle} is not in your Approved Vendors list yet.`);
+  if (!payee || !payee.verified) {
+    throw new Error(`Vendor @${handle} is not an approved vendor.`);
   }
   const vaultBal = BigInt(st.vaultBalanceUnits);
   if (amountUnits > vaultBal) {
@@ -853,7 +943,7 @@ export function handleDirectSend(
   const explorerUrl = `https://explorer-test.qday.info/address/${STEALTH_ANNOUNCER_ADDRESS}`;
 
   st.announcements.unshift({
-    id: `ann-${st.announcements.length + 1}-${now.toString().slice(-3)}`,
+    id: `ann-${st.nextAnnouncementId++}`,
     stealthAddress: derived.stealthAddress,
     ephemeralPubKey: derived.ephemeralPubKey,
     metadata: derived.metadata,
@@ -906,11 +996,12 @@ export function handleUpdatePolicy(
   if (total < perTx) {
     throw new Error("Daily allowance must be greater than or equal to the per-bill limit.");
   }
+  const hours = Math.min(720, Math.max(1, Math.floor(Number(body.expiryHours) || 24)));
   st.session.perTxLimitUnits = perTx.toString();
   st.session.totalLimitUnits = total.toString();
-  st.session.expiresAt = nowUnix() + Math.max(1, Number(body.expiryHours) || 24) * 3600;
+  st.session.expiresAt = nowUnix() + hours * 3600;
   st.session.requireVerifiedPayee = Boolean(body.requireVerifiedPayee);
-  st.session.revoked = false;
+  // Preserve st.session.revoked so editing limits while emergency-paused never silently unpauses Auto-Pay!
   st.session.active = true;
 
   pushAudit(st, {
@@ -976,6 +1067,12 @@ export function handleRegisterPayee(
   if (!handle || !displayName) {
     throw new Error("Both vendor handle and business name are required.");
   }
+  if (!/^[a-z0-9][a-z0-9-_]{1,30}$/.test(handle)) {
+    throw new Error("Vendor handle must be 2–31 characters using lowercase letters, numbers, hyphens, or underscores.");
+  }
+  if (st.payees.some((p) => p.handle.toLowerCase() === handle)) {
+    throw new Error(`Vendor @${handle} is already in your Approved Vendors list.`);
+  }
 
   let stealthKeys: StealthBundle | undefined;
   if (!body.spendingPubKey || !body.viewingPubKey) {
@@ -995,12 +1092,7 @@ export function handleRegisterPayee(
     isSandboxDemo: false,
   };
 
-  const existingIdx = st.payees.findIndex((p) => p.handle === handle);
-  if (existingIdx >= 0) {
-    st.payees[existingIdx] = record;
-  } else {
-    st.payees.push(record);
-  }
+  st.payees.push(record);
 
   pushAudit(st, {
     eventType: "VENDOR_APPROVED",
@@ -1041,6 +1133,11 @@ export function handleRelayerClaim(
     viewingPrivKey?: string;
   }
 ) {
+  const dest = String(body.destinationAddress || "").trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(dest) || /^0x0{40}$/.test(dest)) {
+    throw new Error("Enter a valid non-zero EVM wallet address (0x...) to withdraw funds.");
+  }
+
   const ann = st.announcements.find((a) => a.id === body.announcementId);
   if (!ann) throw new Error("Incoming payment not found.");
   if (ann.claimed) throw new Error("This payment has already been withdrawn.");
@@ -1059,14 +1156,14 @@ export function handleRelayerClaim(
   }
 
   ann.claimed = true;
-  const txHash = keccak256Hex(`claim:${ann.stealthAddress}:${body.destinationAddress}:${nowUnix()}`);
+  const txHash = keccak256Hex(`claim:${ann.stealthAddress}:${dest}:${nowUnix()}`);
   const explorerUrl = `https://explorer-test.qday.info/address/${STEALTH_ANNOUNCER_ADDRESS}`;
 
   pushAudit(st, {
     eventType: "CLAIMED",
     severity: "success",
     title: "Free Private Withdrawal Completed",
-    detail: `Withdrew $${ann.amountTusd8} from private account ${ann.stealthAddress} to ${body.destinationAddress} ($0.00 fee).`,
+    detail: `Withdrew $${ann.amountTusd8} from private account ${ann.stealthAddress} to ${dest} ($0.00 fee).`,
     payeeHandle: ann.payeeHandle,
     amountDisplay: `${ann.amountTusd8} USD`,
     txHash,
@@ -1077,7 +1174,7 @@ export function handleRelayerClaim(
   return {
     claimed: true,
     stealthAddress: ann.stealthAddress,
-    destinationAddress: body.destinationAddress,
+    destinationAddress: dest,
     amountTusd8: ann.amountTusd8,
     operatorFeeTusd8: "0.00",
     gasSponsoredByOperator: true,
@@ -1096,6 +1193,8 @@ export function handleApproveQueued(st: VaultStateSnapshot, id: number) {
   if (amt > vaultBal) throw new Error("Insufficient account balance.");
 
   st.vaultBalanceUnits = (vaultBal - amt).toString();
+  st.settledInvoices.push(`${item.payeeHandle.toLowerCase()}:${item.invoiceRef.toLowerCase()}`);
+
   const now = nowUnix();
   const txHash = keccak256Hex(`approve:${id}:${now}`);
   const explorerUrl = `https://explorer-test.qday.info/address/${STEALTH_ANNOUNCER_ADDRESS}`;
@@ -1106,7 +1205,7 @@ export function handleApproveQueued(st: VaultStateSnapshot, id: number) {
 
   if (item.isStealth) {
     st.announcements.unshift({
-      id: `ann-${st.announcements.length + 1}-${now.toString().slice(-3)}`,
+      id: `ann-${st.nextAnnouncementId++}`,
       stealthAddress: item.recipient,
       ephemeralPubKey: item.ephemeralPubKey,
       metadata: item.metadata,

@@ -176,7 +176,6 @@ async fn update_policy(
     st.session.total_limit_units = total;
     st.session.expires_at = now_unix() + req.expiry_hours.max(1) * 3600;
     st.session.require_verified_payee = req.require_verified_payee;
-    st.session.revoked = false;
     st.session.active = true;
 
     st.push_audit(

@@ -239,6 +239,7 @@ contract PolicyVaultTest is Test {
                 keccak256(abi.encodePacked("budget-", i)),
                 true
             );
+            auth.invoiceRef = keccak256(abi.encodePacked("INV-BUDGET-", i));
             bytes memory sig = _signPayment(auth, agentPk);
             vm.prank(facilitator);
             vault.executeAgentPaymentWithSig(auth, sig);
@@ -251,6 +252,7 @@ contract PolicyVaultTest is Test {
             keccak256("budget-over"),
             true
         );
+        over.invoiceRef = keccak256("INV-BUDGET-OVER");
         bytes memory overSig = _signPayment(over, agentPk);
         vm.prank(facilitator);
         vm.expectRevert(
@@ -369,6 +371,38 @@ contract PolicyVaultTest is Test {
 
         vm.expectRevert(PolicyVault.AuthorizationNotYetValid.selector);
         vault.queuePaymentWithSig(auth, "Future invoice", qSig);
+
+        // Mutating validAfter in calldata without re-signing must fail ECDSA verification
+        auth.validAfter = uint64(block.timestamp);
+        vm.expectRevert(PolicyVault.InvalidSignature.selector);
+        vault.queuePaymentWithSig(auth, "Tampered validAfter", qSig);
+    }
+
+    function test_RevertWhen_DuplicateInvoiceReplayedWithNewNonce() public {
+        PolicyVault.PaymentAuthorization memory auth1 = _makeAuth(
+            acmeHandleHash,
+            stealthAddr1,
+            20 * ONE_USD8,
+            keccak256("nonce-inv-1"),
+            true
+        );
+        bytes memory sig1 = _signPayment(auth1, agentPk);
+        vm.prank(facilitator);
+        vault.executeAgentPaymentWithSig(auth1, sig1);
+
+        PolicyVault.PaymentAuthorization memory auth2 = _makeAuth(
+            acmeHandleHash,
+            stealthAddr2,
+            20 * ONE_USD8,
+            keccak256("nonce-inv-2"),
+            true
+        );
+        bytes memory sig2 = _signPayment(auth2, agentPk);
+        vm.prank(facilitator);
+        vm.expectRevert(
+            abi.encodeWithSelector(PolicyVault.DuplicateInvoice.selector, acmeHandleHash, auth2.invoiceRef)
+        );
+        vault.executeAgentPaymentWithSig(auth2, sig2);
     }
 
     // -------------------------------------------------------------------------

@@ -1,6 +1,5 @@
 const CONFIGURED_ENV_URL = process.env.NEXT_PUBLIC_ENGINE_URL || "";
 
-// Ignore dead legacy Render placeholder so Vercel always uses same-origin Next.js /api/* routes
 function isUsableExternalEngine(url: string): boolean {
   if (!url) return false;
   if (url.includes("aegispay-rust-engine.onrender.com")) return false;
@@ -28,7 +27,9 @@ export function humanizeCopy(text: string): string {
     .replace(/PromptInjectionQuarantined/g, "suspicious hidden instructions")
     .replace(/UnverifiedPayee/g, "unapproved vendor")
     .replace(/PayeeNotVerified/g, "unapproved vendor")
+    .replace(/DuplicateInvoice/g, "duplicate bill already paid")
     .replace(/SessionRevoked/g, "auto-pay is paused")
+    .replace(/SessionExpired/g, "auto-pay session expired")
     .replace(/ExceedsPerTxLimit/g, "above per-bill limit")
     .replace(/ExceedsTotalSessionBudget/g, "above daily allowance")
     .replace(/non-custodial ERC-5564 stealth meta-address/gi, "private receiving account")
@@ -38,7 +39,8 @@ export function humanizeCopy(text: string): string {
     .replace(/stealth locker/gi, "private account")
     .replace(/stealth address/gi, "private one-time account")
     .replace(/via x402/gi, "automatically")
-    .replace(/x402/gi, "Auto-Pay")
+    // Word-bounded so hex strings like 0x402a... are never mangled
+    .replace(/\bx402\b/gi, "Auto-Pay")
     .replace(/EIP-712/gi, "spending rule")
     .replace(/PolicyVault/gi, "Smart Vault")
     .replace(/Confirmation of Payee/gi, "Approved Vendor check")
@@ -214,7 +216,8 @@ export interface ScannedStealthMatch {
 }
 
 const LOCAL_STEALTH_VAULT_KEY = "aegispay-local-stealth-keys-v1";
-const SESSION_SNAPSHOT_KEY = "aegispay-serverless-snapshot-v1";
+// Stored in localStorage so cross-tab payment links (/pay/nova-studio) share state seamlessly!
+const STATE_TOKEN_STORAGE_KEY = "aegispay-state-token-v2";
 
 export function saveLocalStealthKeys(handle: string, bundle: StealthKeyBundle): void {
   if (typeof window === "undefined") return;
@@ -240,55 +243,69 @@ export function getLocalStealthKeys(handle: string): StealthKeyBundle | null {
   }
 }
 
-function getSavedSnapshot(): string | null {
+function getSavedStateToken(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage.getItem(SESSION_SNAPSHOT_KEY);
+    return window.localStorage.getItem(STATE_TOKEN_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-function storeSnapshot(snap: string | null): void {
-  if (!snap || typeof window === "undefined") return;
+function storeStateToken(token: string | null): void {
+  if (!token || typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(SESSION_SNAPSHOT_KEY, snap);
+    window.localStorage.setItem(STATE_TOKEN_STORAGE_KEY, token);
   } catch {
     // Ignore storage errors
   }
 }
 
-async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+// Serialize stateful calls through an async mutex so recurring timers & rapid clicks never overwrite state
+let stateCallChain: Promise<unknown> = Promise.resolve();
+
+function enqueueStateful<T>(fn: () => Promise<T>): Promise<T> {
+  const next = stateCallChain.then(fn, fn);
+  stateCallChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+async function rawFetchJson<T>(
+  path: string,
+  options: { method?: "GET" | "POST"; bodyObj?: Record<string, unknown>; stateful?: boolean } = {}
+): Promise<T> {
   const base = resolveEngineBaseUrl();
-  const method = (init?.method || "GET").toUpperCase();
+  const method = options.method || "GET";
   const headers: Record<string, string> = {};
-  if (method !== "GET" && method !== "HEAD") {
+  let bodyStr: string | undefined;
+
+  if (method === "POST") {
     headers["Content-Type"] = "application/json";
-  }
-  const snap = getSavedSnapshot();
-  if (snap) {
-    headers["x-aegis-snapshot"] = snap;
+    const payload: Record<string, unknown> = { ...(options.bodyObj || {}) };
+    if (options.stateful !== false) {
+      const tok = getSavedStateToken();
+      if (tok) payload._stateToken = tok;
+    }
+    bodyStr = JSON.stringify(payload);
   }
 
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        ...headers,
-        ...((init?.headers as Record<string, string>) || {}),
-      },
+      method,
+      headers,
+      body: bodyStr,
       cache: "no-store",
     });
   } catch {
-    // Automatic fallback to same-origin /api/* if an external engine URL was unreachable
     if (base !== "") {
       res = await fetch(path, {
-        ...init,
-        headers: {
-          ...headers,
-          ...((init?.headers as Record<string, string>) || {}),
-        },
+        method,
+        headers,
+        body: bodyStr,
         cache: "no-store",
       });
     } else {
@@ -296,19 +313,31 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
 
-  const nextSnap = res.headers.get("x-aegis-snapshot");
-  if (nextSnap) storeSnapshot(nextSnap);
-
   const data = await res.json();
+  if (data && typeof data === "object" && !Array.isArray(data) && typeof data._stateToken === "string") {
+    storeStateToken(data._stateToken);
+  }
+
   if (!res.ok) {
+    // If an old/rotated state token failed HMAC after a redeploy, clear it once so next load recovers cleanly
+    if (typeof data?.error === "string" && data.error.includes("session state")) {
+      try {
+        window.localStorage.removeItem(STATE_TOKEN_STORAGE_KEY);
+      } catch {}
+    }
     throw new Error(humanizeCopy(data.error || data.message || `Request failed (${res.status})`));
   }
   return data as T;
 }
 
+function statefulPost<T>(path: string, bodyObj: Record<string, unknown> = {}): Promise<T> {
+  return enqueueStateful(() => rawFetchJson<T>(path, { method: "POST", bodyObj, stateful: true }));
+}
+
 export const api = {
   getState: async (): Promise<EngineState> => {
-    const st = await apiJson<EngineState>("/api/state");
+    // Send POST /api/state so _stateToken rides cleanly in the JSON body (zero HTTP header bloat!)
+    const st = await statefulPost<EngineState>("/api/state", {});
     return {
       ...st,
       queue: st.queue.map((q) => ({
@@ -324,9 +353,9 @@ export const api = {
       })),
     };
   },
-  getLiveTelemetry: () => apiJson<LiveChainTelemetry>("/api/chain/live"),
+  getLiveTelemetry: () => rawFetchJson<LiveChainTelemetry>("/api/chain/live", { method: "GET", stateful: false }),
   getPresets: async (): Promise<DemoPreset[]> => {
-    const list = await apiJson<DemoPreset[]>("/api/demo/presets");
+    const list = await rawFetchJson<DemoPreset[]>("/api/demo/presets", { method: "GET", stateful: false });
     return list.map((p) => ({
       ...p,
       label: humanizeCopy(p.label),
@@ -338,16 +367,14 @@ export const api = {
     totalLimit: string;
     expiryHours: number;
     requireVerifiedPayee: boolean;
-  }) => apiJson<{ ok: boolean }>("/api/policy/update", { method: "POST", body: JSON.stringify(body) }),
+  }) => statefulPost<{ ok: boolean }>("/api/policy/update", body),
   triggerKillSwitch: () =>
-    apiJson<{ revoked: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
-      "/api/policy/kill-switch",
-      { method: "POST" }
+    statefulPost<{ revoked: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
+      "/api/policy/kill-switch"
     ),
-  resetSession: () =>
-    apiJson<{ active: boolean }>("/api/policy/reset-session", { method: "POST" }),
+  resetSession: () => statefulPost<{ active: boolean }>("/api/policy/reset-session"),
   sendPrivately: async (body: { payeeHandle: string; amountTusd8: string; memo?: string }) => {
-    const r = await apiJson<{
+    const r = await statefulPost<{
       sent: boolean;
       payeeHandle: string;
       payeeDisplayName: string;
@@ -357,38 +384,32 @@ export const api = {
       txHash: string;
       isLiveTx: boolean;
       explorerUrl: string;
-    }>("/api/send/private", { method: "POST", body: JSON.stringify(body) });
+    }>("/api/send/private", body);
     return { ...r, amountDisplay: humanizeCopy(r.amountDisplay) };
   },
   processInvoice: async (invoiceText: string): Promise<CopilotResult> => {
-    const r = await apiJson<CopilotResult>("/api/copilot/process", {
-      method: "POST",
-      body: JSON.stringify({ invoiceText }),
-    });
+    const r = await statefulPost<CopilotResult>("/api/copilot/process", { invoiceText });
     return {
       ...r,
       summary: humanizeCopy(r.summary),
     };
   },
   approveQueued: (id: number) =>
-    apiJson<{ approved: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
-      `/api/queue/${id}/approve`,
-      { method: "POST" }
+    statefulPost<{ approved: boolean; txHash: string; isLiveTx: boolean; explorerUrl: string }>(
+      `/api/queue/${id}/approve`
     ),
   rejectQueued: (id: number) =>
-    apiJson<{ rejected: boolean }>(`/api/queue/${id}/reject`, { method: "POST" }),
+    statefulPost<{ rejected: boolean }>(`/api/queue/${id}/reject`),
   registerPayee: (handle: string, displayName: string) =>
-    apiJson<{ payee: PayeeRecord; stealthKeys?: StealthKeyBundle }>("/api/payees/register", {
-      method: "POST",
-      body: JSON.stringify({ handle, displayName, autoVerify: true }),
+    statefulPost<{ payee: PayeeRecord; stealthKeys?: StealthKeyBundle }>("/api/payees/register", {
+      handle,
+      displayName,
+      autoVerify: true,
     }),
   scanWithViewKey: (viewingPrivKey: string, spendingPubKey: string) =>
-    apiJson<{ count: number; auditorModeReadOnly: boolean; matches: ScannedStealthMatch[] }>(
+    statefulPost<{ count: number; auditorModeReadOnly: boolean; matches: ScannedStealthMatch[] }>(
       "/api/stealth/scan",
-      {
-        method: "POST",
-        body: JSON.stringify({ viewingPrivKey, spendingPubKey }),
-      }
+      { viewingPrivKey, spendingPubKey }
     ),
   claimStealthPrivately: (body: {
     announcementId: string;
@@ -397,7 +418,7 @@ export const api = {
     viewingPrivKey?: string;
     claimSignature?: string;
   }) =>
-    apiJson<{
+    statefulPost<{
       claimed: boolean;
       stealthAddress: string;
       destinationAddress: string;
@@ -407,5 +428,5 @@ export const api = {
       txHash: string;
       isLiveTx: boolean;
       explorerUrl: string;
-    }>("/api/relayer/claim", { method: "POST", body: JSON.stringify(body) }),
+    }>("/api/relayer/claim", body),
 };

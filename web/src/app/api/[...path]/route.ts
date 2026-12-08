@@ -13,8 +13,8 @@ import {
   handleResetSession,
   handleScanStealth,
   handleUpdatePolicy,
-  loadOrHydrateState,
-  serializeStateSnapshot,
+  loadIsolatedTenantState,
+  serializeSignedStateToken,
 } from "@/lib/serverEngine";
 import {
   deriveStealthAddress as cryptoDeriveStealth,
@@ -25,12 +25,12 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function jsonWithSnapshot(data: unknown, snapshotB64?: string, status = 200) {
+function jsonResp(data: Record<string, unknown> | unknown[], stateToken?: string, status = 200) {
   const headers: Record<string, string> = {
     "Cache-Control": "no-store, max-age=0",
   };
-  if (snapshotB64) {
-    headers["x-aegis-snapshot"] = snapshotB64;
+  if (stateToken && !Array.isArray(data)) {
+    return NextResponse.json({ ...data, _stateToken: stateToken }, { status, headers });
   }
   return NextResponse.json(data, { status, headers });
 }
@@ -40,11 +40,11 @@ async function tryProxyLocalRust(
   subpath: string,
   rawBody?: string
 ): Promise<NextResponse | null> {
-  // Only proxy to local rust-engine when explicitly configured or running locally (never on Vercel)
-  if (process.env.VERCEL) return null;
-  const rustBase = process.env.ENGINE_INTERNAL_URL || "http://127.0.0.1:8402";
+  // Only proxy when ENGINE_INTERNAL_URL is explicitly configured (never on Vercel)
+  if (process.env.VERCEL || !process.env.ENGINE_INTERNAL_URL) return null;
+  const rustBase = process.env.ENGINE_INTERNAL_URL;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 220);
+  const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const upstream = await fetch(`${rustBase}/api/${subpath}`, {
       method: req.method,
@@ -79,88 +79,92 @@ async function dispatch(
   const proxied = await tryProxyLocalRust(req, subpath, rawBody);
   if (proxied) return proxied;
 
-  const snapshotIn = req.headers.get("x-aegis-snapshot");
-  const st = loadOrHydrateState(snapshotIn);
-
   try {
     if (req.method === "GET") {
       if (subpath === "health") {
-        return jsonWithSnapshot({ status: "ok", service: "aegispay-serverless-engine", chainId: 44005 });
+        return jsonResp({ status: "ok", service: "aegispay-serverless-engine", chainId: 44005 });
       }
       if (subpath === "state") {
-        return jsonWithSnapshot(buildClientStateResponse(st), serializeStateSnapshot(st));
+        // Fresh isolated state for stateless GET callers (never touches shared global memory!)
+        const fresh = loadIsolatedTenantState(null);
+        return jsonResp(buildClientStateResponse(fresh), serializeSignedStateToken(fresh));
       }
       if (subpath === "chain/live") {
         const telemetry = await fetchLiveTelemetry();
-        return jsonWithSnapshot(telemetry);
+        return jsonResp(telemetry as unknown as Record<string, unknown>);
       }
       if (subpath === "demo/presets") {
-        return jsonWithSnapshot(getDemoPresets());
+        return jsonResp(getDemoPresets());
       }
     }
 
     if (req.method === "POST") {
       const body = rawBody ? JSON.parse(rawBody) : {};
+      const incomingToken = typeof body._stateToken === "string" ? body._stateToken : null;
+      const st = loadIsolatedTenantState(incomingToken);
 
+      if (subpath === "state") {
+        return jsonResp(buildClientStateResponse(st), serializeSignedStateToken(st));
+      }
       if (subpath === "copilot/process") {
         const res = handleProcessInvoice(st, String(body.invoiceText || ""));
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res as unknown as Record<string, unknown>, serializeSignedStateToken(st));
       }
       if (subpath === "send/private") {
         const res = handleDirectSend(st, body);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
       if (subpath === "policy/update") {
         const res = handleUpdatePolicy(st, body);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
       if (subpath === "policy/kill-switch") {
         const res = handleKillSwitch(st);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
       if (subpath === "policy/reset-session") {
         const res = handleResetSession(st);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
       if (subpath === "payees/register") {
         const res = handleRegisterPayee(st, body);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res as unknown as Record<string, unknown>, serializeSignedStateToken(st));
       }
       if (subpath === "stealth/keygen") {
-        return jsonWithSnapshot(cryptoKeygen());
+        return jsonResp(cryptoKeygen() as unknown as Record<string, unknown>);
       }
       if (subpath === "stealth/derive") {
         const inv = body.invoiceRef || cryptoKeccak("direct-pay");
-        return jsonWithSnapshot(
-          cryptoDeriveStealth(body.spendingPubKey, body.viewingPubKey, inv)
+        return jsonResp(
+          cryptoDeriveStealth(body.spendingPubKey, body.viewingPubKey, inv) as unknown as Record<string, unknown>
         );
       }
       if (subpath === "stealth/scan") {
         const res = handleScanStealth(st, body);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res as unknown as Record<string, unknown>, serializeSignedStateToken(st));
       }
       if (subpath === "relayer/claim") {
         const res = handleRelayerClaim(st, body);
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
 
       const approveMatch = subpath.match(/^queue\/(\d+)\/approve$/);
       if (approveMatch) {
         const res = handleApproveQueued(st, Number(approveMatch[1]));
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
 
       const rejectMatch = subpath.match(/^queue\/(\d+)\/reject$/);
       if (rejectMatch) {
         const res = handleRejectQueued(st, Number(rejectMatch[1]));
-        return jsonWithSnapshot(res, serializeStateSnapshot(st));
+        return jsonResp(res, serializeSignedStateToken(st));
       }
     }
 
-    return jsonWithSnapshot({ error: `Unknown endpoint /api/${subpath}` }, undefined, 404);
+    return jsonResp({ error: `Unknown endpoint /api/${subpath}` }, undefined, 404);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Request failed";
-    return jsonWithSnapshot({ error: msg }, serializeStateSnapshot(st), 400);
+    return jsonResp({ error: msg }, undefined, 400);
   }
 }
 
